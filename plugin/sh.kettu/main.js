@@ -2,8 +2,8 @@
 
 /**
  * GitHub Relay Bot plugin:
- * Connects Kettu Bots to a self-hosted Cloudflare Worker + GitHub App relay over
- * outbound multiplexed WebSockets. Only communicates with the Worker URL entered by
+ * Connects Kettu Bots to a self-hosted Sealos / Docker Node.js + GitHub App relay over
+ * outbound multiplexed WebSockets. Only communicates with the relay URL entered by
  * the user (`network.custom`), never with api.github.com directly or Kettu Cloud.
  */
 
@@ -28,7 +28,7 @@ const MAX_RETRY_MS = 30_000
 
 /**
  * @typedef {{
- *   workerUrl: string
+ *   relayUrl: string
  *   relayToken: string
  *   repos: string[]
  *   events: string[]
@@ -65,7 +65,7 @@ const MAX_RETRY_MS = 30_000
  *
  * @typedef {{
  *   key: string
- *   workerUrl: string
+ *   relayUrl: string
  *   relayToken: string
  *   hostId: string
  *   socketId: string | null
@@ -127,12 +127,12 @@ function splitList(raw) {
  * Normalizes a Worker URL to its origin (`https://host[:port]`).
  * @param {string} raw
  */
-function normalizeWorkerUrl(raw) {
+function normalizeRelayUrl(raw) {
   const trimmed = String(raw ?? '').trim().replace(/\/+$/, '')
-  if (!trimmed) throw new Error('Enter your Cloudflare Worker URL (e.g. https://relay.example.workers.dev).')
+  if (!trimmed) throw new Error('Enter your relay server URL (e.g. https://relay.example.sealos.run).')
   const match = /^(https?):\/\/([A-Za-z0-9.-]+(?::\d{1,5})?|\[[0-9a-fA-F:]+\](?::\d{1,5})?)(?:[/?#].*)?$/i.exec(trimmed)
   if (!match) {
-    throw new Error(`Invalid Worker URL "${clip(trimmed, 80)}". Use https://host or http://host.`)
+    throw new Error(`Invalid relay URL "${clip(trimmed, 80)}". Use https://host or http://host.`)
   }
   const protocol = match[1].toLowerCase()
   const host = match[2]
@@ -140,7 +140,7 @@ function normalizeWorkerUrl(raw) {
   if (portMatch) {
     const port = Number(portMatch[1])
     if (!Number.isFinite(port) || port < 1 || port > 65535) {
-      throw new Error(`Invalid port in Worker URL "${clip(trimmed, 80)}".`)
+      throw new Error(`Invalid port in relay URL "${clip(trimmed, 80)}".`)
     }
   }
   return `${protocol}://${host}`
@@ -151,10 +151,10 @@ function normalizeWorkerUrl(raw) {
  * @returns {RelayConfig}
  */
 function parseConfig(creds) {
-  const workerUrl = normalizeWorkerUrl(creds.workerUrl ?? '')
+  const relayUrl = normalizeRelayUrl(creds.relayUrl ?? creds.workerUrl ?? '')
   const relayToken = String(creds.relayToken ?? '').trim().replace(/^Bearer\s+/i, '')
   if (!relayToken) {
-    throw new Error('Enter RELAY_AUTH_TOKEN matching your Cloudflare Worker secret.')
+    throw new Error('Enter RELAY_AUTH_TOKEN matching your relay server environment variable.')
   }
 
   /** @type {string[]} */
@@ -185,22 +185,22 @@ function parseConfig(creds) {
       ? [...new Set(rawEvents.map((e) => e.toLowerCase()).filter((e) => /^[a-z0-9_]+$/.test(e)))]
       : [...DEFAULT_EVENTS]
 
-  return { workerUrl, relayToken, repos, events }
+  return { relayUrl, relayToken, repos, events }
 }
 
-/** @param {string} workerUrl @param {string} relayToken */
-function hubKeyOf(workerUrl, relayToken) {
-  return `${workerUrl}::${relayToken.length}`
+/** @param {string} relayUrl @param {string} relayToken */
+function hubKeyOf(relayUrl, relayToken) {
+  return `${relayUrl}::${relayToken.length}`
 }
 
-/** @param {string} workerUrl @param {string[]} repos @param {string | null} appSlug */
-function buildIdentity(workerUrl, repos, appSlug) {
+/** @param {string} relayUrl @param {string[]} repos @param {string | null} appSlug */
+function buildIdentity(relayUrl, repos, appSlug) {
   const repoKey = repos.length > 0 ? [...repos].map((r) => r.toLowerCase()).sort().join(',') : '*'
   const scopeLabel =
     repos.length === 0 ? 'all installed repos' : repos.length === 1 ? repos[0] : `${repos[0]} +${repos.length - 1}`
-  const appLabel = appSlug ? `${appSlug}[bot]` : workerUrl.replace(/^https?:\/\//, '')
+  const appLabel = appSlug ? `${appSlug}[bot]` : relayUrl.replace(/^https?:\/\//, '')
   return {
-    id: `relay:${workerUrl}:${repoKey}`,
+    id: `relay:${relayUrl}:${repoKey}`,
     label: clip(`${appLabel} (${scopeLabel})`, 120),
   }
 }
@@ -225,8 +225,8 @@ function toWsUrl(rawUrl, hostId) {
  * @param {string} workerUrl
  * @param {string} relayToken
  */
-async function fetchWorkerState(workerUrl, relayToken) {
-  const res = await kettu.call('network.fetch', `${workerUrl}/v1/state`, {
+async function fetchRelayState(relayUrl, relayToken) {
+  const res = await kettu.call('network.fetch', `${relayUrl}/v1/state`, {
     method: 'GET',
     headers: { authorization: `Bearer ${relayToken}` },
     timeoutMs: 12_000,
@@ -342,7 +342,7 @@ async function connectHub(hub, gen) {
   await reportHubStatus(hub, 'connecting', null)
 
   try {
-    const wsUrl = toWsUrl(hub.workerUrl, hub.hostId)
+    const wsUrl = toWsUrl(hub.relayUrl, hub.hostId)
     const opened = await kettu.call('network.ws.open', {
       url: wsUrl,
       headers: { authorization: `Bearer ${hub.relayToken}` },
@@ -451,15 +451,15 @@ async function stopConnection(connectionId) {
 }
 
 /** @param {string} workerUrl @param {string} relayToken */
-async function buildConsoleSnapshot(workerUrl, relayToken) {
+async function buildConsoleSnapshot(relayUrl, relayToken) {
   const activeConnections = [...hubs.values()].reduce((sum, hub) => sum + hub.entries.size, 0)
   const wsConnected = [...hubs.values()].some((hub) => hub.connected)
-  const cleanUrl = workerUrl ? workerUrl.replace(/\/+$/, '') : ''
+  const cleanUrl = relayUrl ? relayUrl.replace(/\/+$/, '') : ''
 
   if (!cleanUrl || !relayToken) {
     return {
       status: 'unconfigured',
-      workerUrl: cleanUrl,
+      relayUrl: cleanUrl,
       setupUrl: cleanUrl ? `${cleanUrl}/setup` : '',
       installUrl: null,
       appConfigured: false,
@@ -476,11 +476,11 @@ async function buildConsoleSnapshot(workerUrl, relayToken) {
   }
 
   try {
-    const res = await fetchWorkerState(cleanUrl, relayToken)
+    const res = await fetchRelayState(cleanUrl, relayToken)
     if (!res.ok) {
       return {
         status: res.errorCode === 'unauthorized' ? 'unauthorized' : 'error',
-        workerUrl: cleanUrl,
+        relayUrl: cleanUrl,
         setupUrl: `${cleanUrl}/setup`,
         installUrl: null,
         appConfigured: false,
@@ -495,13 +495,13 @@ async function buildConsoleSnapshot(workerUrl, relayToken) {
         errorMessage:
           res.errorCode === 'unauthorized'
             ? 'RELAY_AUTH_TOKEN rejected (HTTP 401)'
-            : `Worker returned HTTP ${res.status}`,
+            : `Relay server returned HTTP ${res.status}`,
       }
     }
     const data = res.data ?? {}
     return {
       status: data.appConfigured ? 'ready' : 'app_pending',
-      workerUrl: cleanUrl,
+      relayUrl: cleanUrl,
       setupUrl: typeof data.setupUrl === 'string' ? data.setupUrl : `${cleanUrl}/setup`,
       installUrl: typeof data.installUrl === 'string' ? data.installUrl : null,
       appConfigured: Boolean(data.appConfigured),
@@ -518,7 +518,7 @@ async function buildConsoleSnapshot(workerUrl, relayToken) {
   } catch (err) {
     return {
       status: 'unreachable',
-      workerUrl: cleanUrl,
+      relayUrl: cleanUrl,
       setupUrl: `${cleanUrl}/setup`,
       installUrl: null,
       appConfigured: false,
@@ -550,12 +550,12 @@ async function hostKnowsRoles(connectionId) {
 }
 
 async function readDefaultConsoleConfig() {
-  let workerUrl = ''
+  let relayUrl = ''
   let relayToken = ''
   try {
-    workerUrl = String((await kettu.call('settings.get', 'defaultWorkerUrl')) ?? '').trim()
+    relayUrl = String((await kettu.call('settings.get', 'defaultRelayUrl')) ?? '').trim()
   } catch {
-    workerUrl = ''
+    relayUrl = ''
   }
   try {
     relayToken = String((await kettu.call('settings.secret', 'defaultRelayToken')) ?? '').trim()
@@ -563,14 +563,14 @@ async function readDefaultConsoleConfig() {
     relayToken = ''
   }
   // Fallback to the first active connection if global plugin settings are empty.
-  if (!workerUrl || !relayToken) {
+  if (!relayUrl || !relayToken) {
     const firstHub = hubs.values().next().value
     if (firstHub) {
-      if (!workerUrl) workerUrl = firstHub.workerUrl
+      if (!relayUrl) relayUrl = firstHub.relayUrl
       if (!relayToken) relayToken = firstHub.relayToken
     }
   }
-  return { workerUrl, relayToken }
+  return { relayUrl, relayToken }
 }
 
 // ============================================================================================
@@ -583,7 +583,7 @@ kettu.on('network.ws.open', async ({ id }) => {
   hub.connected = true
   hub.retryDelayMs = MIN_RETRY_MS
   await sendHello(hub).catch((err) => console.warn(`hello failed: ${errorMessage(err)}`))
-  await reportHubStatus(hub, 'connected', 'CF Worker WS')
+  await reportHubStatus(hub, 'connected', 'Relay WS')
   schedulePing(hub, hub.generation)
 })
 
@@ -714,7 +714,7 @@ kettu.on('network.ws.close', ({ id, reason }) => {
 kettu.on('network.ws.error', ({ id, message }) => {
   const hub = findHubBySocket(id)
   if (!hub) return
-  console.warn(`Relay WS error (${hub.workerUrl}): ${message}`)
+  console.warn(`Relay WS error (${hub.relayUrl}): ${message}`)
 })
 
 // ============================================================================================
@@ -726,18 +726,18 @@ kettu.on('botChannel.test', async ({ channel, connection }) => {
   try {
     const creds = await kettu.call('bots.credentials', { channel: CHANNEL_ID, connection: connection.id })
     const config = parseConfig(creds)
-    const res = await fetchWorkerState(config.workerUrl, config.relayToken)
+    const res = await fetchRelayState(config.relayUrl, config.relayToken)
     if (!res.ok) {
       return {
         ok: false,
         error:
           res.errorCode === 'unauthorized'
-            ? 'Worker rejected RELAY_AUTH_TOKEN (HTTP 401).'
-            : `Worker check failed (HTTP ${res.status}).`,
+            ? 'Relay server rejected RELAY_AUTH_TOKEN (HTTP 401).'
+            : `Relay server check failed (HTTP ${res.status}).`,
       }
     }
     const appSlug = typeof res.data?.appSlug === 'string' && res.data.appSlug ? res.data.appSlug : null
-    return { ok: true, identity: buildIdentity(config.workerUrl, config.repos, appSlug) }
+    return { ok: true, identity: buildIdentity(config.relayUrl, config.repos, appSlug) }
   } catch (err) {
     return { ok: false, error: errorMessage(err) }
   }
@@ -760,14 +760,14 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
 
   let appSlug = null
   try {
-    const check = await fetchWorkerState(config.workerUrl, config.relayToken)
+    const check = await fetchRelayState(config.relayUrl, config.relayToken)
     if (!check.ok) {
       await reportStatus(
         connection.id,
         'error',
         check.errorCode === 'unauthorized'
           ? 'RELAY_AUTH_TOKEN rejected (HTTP 401)'
-          : `Worker returned HTTP ${check.status}`,
+          : `Relay server returned HTTP ${check.status}`,
       )
       return
     }
@@ -777,12 +777,12 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
     return
   }
 
-  const key = hubKeyOf(config.workerUrl, config.relayToken)
+  const key = hubKeyOf(config.relayUrl, config.relayToken)
   let hub = hubs.get(key)
   if (!hub) {
     hub = {
       key,
-      workerUrl: config.workerUrl,
+      relayUrl: config.relayUrl,
       relayToken: config.relayToken,
       hostId: `${connection.botHandle || 'kettu-host'}`.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 64),
       socketId: null,
@@ -795,14 +795,14 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
     }
     hubs.set(key, hub)
   }
-  const identity = buildIdentity(config.workerUrl, config.repos, appSlug)
+  const identity = buildIdentity(config.relayUrl, config.repos, appSlug)
   const knowsRoles = await hostKnowsRoles(connection.id)
   hub.entries.set(connection.id, { ref: connection, config, identity, knowsRoles })
   connectionToHubKey.set(connection.id, key)
 
   if (hub.connected && hub.socketId) {
     await sendHello(hub).catch(() => {})
-    await reportStatus(connection.id, 'connected', 'CF Worker WS', identity)
+    await reportStatus(connection.id, 'connected', 'Relay WS', identity)
   } else if (!hub.socketId && hub.reconnectTimer === null) {
     hub.retryDelayMs = MIN_RETRY_MS
     await connectHub(hub, ++hub.generation)
@@ -880,8 +880,8 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
     return
   }
 
-  const { workerUrl, relayToken } = await readDefaultConsoleConfig()
-  const snapshot = await buildConsoleSnapshot(workerUrl, relayToken)
+  const { relayUrl, relayToken } = await readDefaultConsoleConfig()
+  const snapshot = await buildConsoleSnapshot(relayUrl, relayToken)
   await kettu.call(
     'ui.postMessage',
     { type: 'state', locale, snapshot },
@@ -892,15 +892,15 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
 kettu.on('view.data', async (request) => {
   if (request.view !== 'status-detail') return undefined
   const isZh = isZhLocale(request.locale)
-  const { workerUrl, relayToken } = await readDefaultConsoleConfig()
-  const snap = await buildConsoleSnapshot(workerUrl, relayToken)
+  const { relayUrl, relayToken } = await readDefaultConsoleConfig()
+  const snap = await buildConsoleSnapshot(relayUrl, relayToken)
 
   const titleMap = {
     unconfigured: isZh ? 'GitHub 中转 Bot（待配置）' : 'GitHub Relay Bot (Not configured)',
     unauthorized: isZh ? '鉴权失败（HTTP 401）' : 'Authentication failed (HTTP 401)',
-    unreachable: isZh ? '无法连接中转 Worker' : 'Relay Worker unreachable',
-    error: isZh ? '中转 Worker 异常' : 'Relay Worker error',
-    app_pending: isZh ? 'Worker 在线 · 待创建 GitHub App' : 'Worker online · GitHub App pending',
+    unreachable: isZh ? '无法连接中转服务' : 'Relay server unreachable',
+    error: isZh ? '中转服务异常' : 'Relay server error',
+    app_pending: isZh ? '中转在线 · 待创建 GitHub App' : 'Relay online · GitHub App pending',
     ready: isZh ? 'GitHub 中转已就绪' : 'GitHub Relay ready',
   }
 
@@ -910,15 +910,15 @@ kettu.on('view.data', async (request) => {
         ? [
             '### 3 步开启实时自动监听',
             '',
-            '1. 部署本仓库 `worker/` 到 Cloudflare Workers，设置 `RELAY_AUTH_TOKEN`。',
-            '2. 在插件设置中填入 **Relay Worker URL** 与 **Relay auth token**，并打开 `<worker>/setup` 一键创建 GitHub App。',
+            '1. 在 Sealos App Launchpad 部署仓库 `server/` 镜像，设置 `RELAY_AUTH_TOKEN` 并开启公网 HTTPS 地址。',
+            '2. 在插件设置中填入 **中转服务地址** 与 **RELAY_AUTH_TOKEN**，并打开 `<relay>/setup` 一键创建 GitHub App。',
             '3. 在任意 Bot 的 **设置 › 入口 › 添加外部渠道 › GitHub（自建中转）** 中绑定并启动连接。',
           ].join('\n')
         : [
             '### Enable real-time GitHub webhooks in 3 steps',
             '',
-            '1. Deploy `worker/` to Cloudflare Workers and set `RELAY_AUTH_TOKEN`.',
-            '2. Enter **Relay Worker URL** and **Relay auth token** in plugin settings, then open `<worker>/setup` to create your GitHub App.',
+            '1. Deploy the `server/` Docker image on Sealos App Launchpad with `RELAY_AUTH_TOKEN` and a public HTTPS domain.',
+            '2. Enter **Relay Server URL** and **Relay auth token** in plugin settings, then open `<relay>/setup` to create your GitHub App.',
             "3. Add **GitHub (Relay)** under your Bot's **Settings › Entries** and start the connection.",
           ].join('\n')
       : [
@@ -934,12 +934,12 @@ kettu.on('view.data', async (request) => {
 
   return {
     title: titleMap[/** @type {keyof typeof titleMap} */ (snap.status)] ?? titleMap.unconfigured,
-    subtitle: snap.workerUrl || (isZh ? '仅连接你自建的 Cloudflare Worker' : 'Connects only to your self-hosted Cloudflare Worker'),
+    subtitle: snap.relayUrl || (isZh ? '仅连接你自建的 Sealos / Docker 中转' : 'Connects only to your self-hosted Sealos / Docker relay'),
     icon: /** @type {'check' | 'alert' | 'globe'} */ (
       snap.status === 'ready' ? 'check' : snap.status === 'unauthorized' || snap.status === 'unreachable' || snap.status === 'error' ? 'alert' : 'globe'
     ),
     fields: [
-      { label: isZh ? 'Worker 地址' : 'Worker URL', value: snap.workerUrl || '—', mono: true },
+      { label: isZh ? '中转地址' : 'Relay URL', value: snap.relayUrl || '—', mono: true },
       { label: isZh ? '活跃连接' : 'Active connections', value: String(snap.activeConnections) },
       { label: isZh ? '在线主机' : 'Online hosts', value: String(snap.onlineHostIds.length) },
       { label: isZh ? '离线队列' : 'Offline queue', value: String(snap.pendingDeliveries) },

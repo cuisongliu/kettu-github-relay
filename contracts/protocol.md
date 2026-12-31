@@ -1,6 +1,6 @@
-# Worker ↔ Kettu Plugin Protocol (v1)
+# Relay Server ↔ Kettu Plugin Protocol (v1)
 
-This document defines the HTTP and WebSocket contract between the self-hosted Cloudflare Worker relay (`worker/`) and the Kettu Bot channel plugin (`plugin/`).
+This document defines the HTTP and WebSocket contract between the self-hosted Sealos / Docker Node.js relay server (`server/`) and the Kettu Bot channel plugin (`plugin/`).
 
 ## Authentication
 
@@ -13,18 +13,18 @@ All `/v1/*` endpoints require `RELAY_AUTH_TOKEN`:
 
 ## HTTP Endpoints
 
-- `GET /health` → `{ ok, version, appConfigured }`
+- `GET /health` → `{ ok, version, runtime, appConfigured, appSlug }`
 - `GET /setup` → HTML page submitting a GitHub App Manifest (`POST https://github.com/settings/apps/new`)
-- `GET /setup/callback?code=...` → Exchanges manifest code for App credentials and instructs the operator to save them via `wrangler secret put` (no secrets logged)
+- `GET /setup/callback?code=...` → Exchanges manifest code for App credentials and instructs the operator to save them in Sealos App Launchpad env vars (no secrets logged or persisted)
 - `POST /webhook` → GitHub App webhook receiver (returns `202 Accepted` or `401 Unauthorized`)
-- `GET /v1/state` → `{ version, appConfigured, appSlug, installUrl, installations[], onlineHostIds[], pendingDeliveries, recentEvents[] }`
-- `GET /v1/installations` → `{ installations[] }`
-- `POST /v1/test-reply` → `{ repo, number, body? }` dry-check / optional test comment (only when `dryRun: false`)
-- `GET /v1/host?hostId=<id>` → WebSocket upgrade to the SQLite Durable Object `RelayHub`
+- `GET /v1/state` → `{ version, runtime, appConfigured, appSlug, setupUrl, installUrl, installations[], onlineHostIds[], pendingDeliveries, recentEvents[] }`
+- `GET /v1/installations` → `{ installations[], appConfigured }`
+- `POST /v1/test-reply` → `{ repo, number, installationId, dryRun?, text? }` dry-check / optional test comment (only when `dryRun: false`)
+- `GET /v1/host?hostId=<id>` → WebSocket upgrade to the SQLite-backed `RelayHub`
 
 ## WebSocket Messages
 
-### Plugin → Worker
+### Plugin → Server
 
 1. `hello`
    ```json
@@ -42,15 +42,8 @@ All `/v1/*` endpoints require `RELAY_AUTH_TOKEN`:
      ]
    }
    ```
-2. `ping`
-   ```json
-   { "type": "ping" }
-   ```
-3. `ack`
-   ```json
-   { "type": "ack", "deliveryId": "gh-delivery-uuid", "status": "accepted" }
-   ```
-   (`status`: `"accepted"` | `"rejected"`, optional `reason`)
+2. `ping` → `{ "type": "ping" }`
+3. `ack` → `{ "type": "ack", "deliveryId": "gh-delivery-uuid", "status": "accepted" | "rejected", "reason"?: "..." }`
 4. `reply`
    ```json
    {
@@ -64,9 +57,8 @@ All `/v1/*` endpoints require `RELAY_AUTH_TOKEN`:
      "body": "Optional markdown reply body"
    }
    ```
-   When `reaction` is `"eyes"`, the Worker adds an `eyes` reaction (on `commentId` if present, otherwise on the issue/PR). When `body` is non-empty, it posts a comment as `<app>[bot]`.
 
-### Worker → Plugin
+### Server → Plugin
 
 1. `pong` → `{ "type": "pong", "ts": 1700000000000 }`
 2. `delivery` (strictly compacted to ≤ 16 KB, well under Kettu's 256 KB WS message limit):

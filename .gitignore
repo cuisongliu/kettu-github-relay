@@ -1,7 +1,9 @@
 node_modules/
 dist/
-.wrangler/
-.dev.vars
+.env
+.env.*
+*.db
+*.db-*
 *.pem
 *.pkcs8.pem
 .DS_Store

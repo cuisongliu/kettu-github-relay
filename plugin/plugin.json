@@ -3,12 +3,12 @@
   "name": "github-relay-bot",
   "displayName": "GitHub Relay Bot",
   "version": "0.1.0",
-  "description": "GitHub webhooks via your own Cloudflare Worker relay.",
+  "description": "GitHub webhooks via your own Sealos / Docker relay.",
   "author": { "name": "cuisongliu" },
   "homepage": "https://github.com/cuisongliu/kettu-github-relay",
   "repository": "https://github.com/cuisongliu/kettu-github-relay",
   "license": "MIT",
-  "keywords": ["github", "bot", "webhook", "cloudflare-worker", "channel", "relay", "issues", "pull-requests"],
+  "keywords": ["github", "bot", "webhook", "sealos", "docker", "channel", "relay", "issues", "pull-requests"],
   "extensions": {
     "sh.kettu": {
       "format": 1,
@@ -16,8 +16,8 @@
       "kettu": ">=0.1.98 || 0.0.0",
       "title": { "en": "GitHub Relay Bot", "zh-CN": "GitHub 自建中转 Bot" },
       "description": {
-        "en": "Real-time GitHub App webhook relay via your own Cloudflare Worker.",
-        "zh-CN": "通过自建 Cloudflare Worker 实时监听 GitHub 事件并回帖。"
+        "en": "Real-time GitHub App webhook relay via your own Sealos / Docker server.",
+        "zh-CN": "通过自建 Sealos / Docker 中转实时监听 GitHub 事件并回帖。"
       },
       "script": "./sh.kettu/main.js",
       "api": 1,
@@ -28,12 +28,12 @@
       ],
       "settings": [
         {
-          "key": "defaultWorkerUrl",
+          "key": "defaultRelayUrl",
           "type": "url",
-          "title": { "en": "Relay Worker URL (optional)", "zh-CN": "中转 Worker 地址（可选）" },
+          "title": { "en": "Relay Server URL (optional)", "zh-CN": "中转服务地址（可选）" },
           "description": {
-            "en": "Your self-hosted Cloudflare Worker origin (for example https://kettu-github-relay.example.workers.dev) used by the setup & status console.",
-            "zh-CN": "你的自建 Cloudflare Worker 地址（例如 https://kettu-github-relay.example.workers.dev），用于插件配置向导与状态面板。"
+            "en": "Your self-hosted Sealos / Docker relay origin (for example https://relay.example.sealos.run) used by the setup & status console.",
+            "zh-CN": "你的自建 Sealos / Docker 中转地址（例如 https://relay.example.sealos.run），用于插件配置向导与状态面板。"
           }
         },
         {
@@ -41,8 +41,8 @@
           "type": "secret",
           "title": { "en": "Relay auth token (optional)", "zh-CN": "中转鉴权 Token（可选）" },
           "description": {
-            "en": "Matches RELAY_AUTH_TOKEN stored on your Worker. Kept in this computer's keychain and sent only to your Worker URL.",
-            "zh-CN": "与 Worker 侧 RELAY_AUTH_TOKEN 一致。仅存于本机钥匙串，仅发送至你填写的 Worker 地址。"
+            "en": "Matches RELAY_AUTH_TOKEN stored on your relay server. Kept in this computer's keychain and sent only to your relay URL.",
+            "zh-CN": "与中转服务 RELAY_AUTH_TOKEN 一致。仅存于本机钥匙串，仅发送至你填写的中转地址。"
           }
         }
       ],
@@ -52,8 +52,8 @@
           "shortLabel": "GH",
           "title": { "en": "GitHub (Relay)", "zh-CN": "GitHub（自建中转）" },
           "description": {
-            "en": "Real-time webhooks pushed from your self-hosted Cloudflare Worker + GitHub App.",
-            "zh-CN": "由你自建的 Cloudflare Worker + GitHub App 实时推送 GitHub Webhook 事件。"
+            "en": "Real-time webhooks pushed from your self-hosted Sealos / Docker relay + GitHub App.",
+            "zh-CN": "由你自建的 Sealos / Docker 中转 + GitHub App 实时推送 GitHub Webhook 事件。"
           },
           "howToAsk": "@{{handle}} <task>",
           "capabilities": {
@@ -87,19 +87,19 @@
           "connection": {
             "noun": { "en": "GitHub relay", "zh-CN": "GitHub 中转连接" },
             "help": {
-              "en": "Enter your Cloudflare Worker URL and RELAY_AUTH_TOKEN. Optionally limit repositories or event types.",
-              "zh-CN": "填写你的 Cloudflare Worker 地址与 RELAY_AUTH_TOKEN；可按需筛选监听仓库与事件类型。"
+              "en": "Enter your Sealos / Docker relay URL and RELAY_AUTH_TOKEN. Optionally limit repositories or event types.",
+              "zh-CN": "填写你的 Sealos / Docker 中转地址与 RELAY_AUTH_TOKEN；可按需筛选监听仓库与事件类型。"
             },
             "ownerIdentity": "connection",
             "fields": [
               {
-                "key": "workerUrl",
+                "key": "relayUrl",
                 "type": "url",
                 "required": true,
-                "title": { "en": "Relay Worker URL", "zh-CN": "中转 Worker 地址" },
+                "title": { "en": "Relay Server URL", "zh-CN": "中转服务地址" },
                 "description": {
-                  "en": "Origin of your self-hosted Cloudflare Worker, e.g. https://kettu-github-relay.you.workers.dev.",
-                  "zh-CN": "自建 Cloudflare Worker 根地址，例如 https://kettu-github-relay.you.workers.dev。"
+                  "en": "Origin of your self-hosted relay server, e.g. https://relay.example.sealos.run.",
+                  "zh-CN": "自建中转服务根地址，例如 https://relay.example.sealos.run。"
                 }
               },
               {
@@ -108,8 +108,8 @@
                 "required": true,
                 "title": { "en": "Relay auth token", "zh-CN": "中转鉴权 Token" },
                 "description": {
-                  "en": "Matches RELAY_AUTH_TOKEN on your Worker (stored in this computer's keychain).",
-                  "zh-CN": "与 Worker 侧 RELAY_AUTH_TOKEN 一致（仅存本机钥匙串）。"
+                  "en": "Matches RELAY_AUTH_TOKEN on your relay server (stored in this computer's keychain).",
+                  "zh-CN": "与中转服务侧 RELAY_AUTH_TOKEN 一致（仅存本机钥匙串）。"
                 }
               },
               {
@@ -140,8 +140,8 @@
           "kind": "custom",
           "title": { "en": "GitHub Relay Console", "zh-CN": "GitHub 中转控制台" },
           "description": {
-            "en": "Setup wizard, Worker health, installed repositories, online hosts, and recent webhook deliveries.",
-            "zh-CN": "配置向导、Worker 健康状态、已安装仓库、在线主机与最近 Webhook 投递记录。"
+            "en": "Setup wizard, relay server health, installed repositories, online hosts, and recent webhook deliveries.",
+            "zh-CN": "配置向导、中转服务健康状态、已安装仓库、在线主机与最近 Webhook 投递记录。"
           },
           "icon": "globe",
           "page": true,

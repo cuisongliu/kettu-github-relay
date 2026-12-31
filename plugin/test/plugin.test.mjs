@@ -11,17 +11,17 @@ const CONN_REF = {
   botHandle: 'dev',
 }
 const BASE_CREDS = {
-  workerUrl: 'https://relay.example.workers.dev',
+  relayUrl: 'https://relay.example.sealos.run',
   relayToken: 'tok_test_123',
   repos: 'cuisongliu/kettu-github-relay',
   events: 'issues,issue_comment',
 }
 
-test('botChannel.test verifies Worker state and returns App identity', async () => {
+test('botChannel.test verifies relay server state and returns App identity', async () => {
   const plugin = loadPlugin(PLUGIN_DIR, {
     credentials: { 'conn-1': BASE_CREDS },
     fetch: (req) => {
-      assert.equal(req.url, 'https://relay.example.workers.dev/v1/state')
+      assert.equal(req.url, 'https://relay.example.sealos.run/v1/state')
       assert.equal(req.headers.authorization, 'Bearer tok_test_123')
       return {
         status: 200,
@@ -196,14 +196,14 @@ test('status custom view (ui.message) and detail fallback handle unconfigured, 4
   assert.match(fallbackEn.title, /Not configured/)
 
   const readyPlugin = loadPlugin(PLUGIN_DIR, {
-    settings: { defaultWorkerUrl: 'https://relay.example.workers.dev' },
+    settings: { defaultRelayUrl: 'https://relay.example.sealos.run' },
     secrets: { defaultRelayToken: 'tok_ok' },
     fetch: () => ({
       status: 200,
       body: JSON.stringify({
         appConfigured: true,
         appSlug: 'my-relay',
-        setupUrl: 'https://relay.example.workers.dev/setup',
+        setupUrl: 'https://relay.example.sealos.run/setup',
         installUrl: 'https://github.com/apps/my-relay/installations/new',
         onlineHostIds: ['mac-1'],
         pendingDeliveries: 2,

@@ -1,0 +1,246 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { botMatchesDelivery, normalizeEvents, normalizeRepo } from './protocol.mjs'
+
+const RETENTION_MS = 24 * 60 * 60 * 1000
+const MAX_PENDING = 200
+const MAX_RECENT = 50
+
+export class RelayStore {
+  /** @param {string} dbPath */
+  constructor(dbPath = ':memory:') {
+    if (dbPath !== ':memory:') {
+      fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+    }
+    this.db = new DatabaseSync(dbPath)
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS seen_deliveries (
+        delivery_id TEXT PRIMARY KEY,
+        seen_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS pending_deliveries (
+        delivery_id TEXT PRIMARY KEY,
+        repo TEXT NOT NULL,
+        event TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        attempts INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS recent_events (
+        delivery_id TEXT PRIMARY KEY,
+        event TEXT NOT NULL,
+        action TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        number INTEGER NOT NULL,
+        author_login TEXT NOT NULL,
+        status TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        ts INTEGER NOT NULL
+      );
+    `)
+    this.stmtCheckSeen = this.db.prepare('SELECT 1 AS found FROM seen_deliveries WHERE delivery_id = ?')
+    this.stmtMarkSeen = this.db.prepare('INSERT INTO seen_deliveries (delivery_id, seen_at) VALUES (?, ?)')
+    this.stmtInsertPending = this.db.prepare(
+      `INSERT OR IGNORE INTO pending_deliveries (delivery_id, repo, event, payload_json, created_at, attempts)
+       VALUES (?, ?, ?, ?, ?, 0)`,
+    )
+    this.stmtListPending = this.db.prepare(
+      'SELECT delivery_id, payload_json, attempts FROM pending_deliveries ORDER BY created_at ASC LIMIT 50',
+    )
+    this.stmtBumpAttempt = this.db.prepare('UPDATE pending_deliveries SET attempts = ? WHERE delivery_id = ?')
+    this.stmtDeletePending = this.db.prepare('DELETE FROM pending_deliveries WHERE delivery_id = ?')
+    this.stmtCountPending = this.db.prepare('SELECT COUNT(*) AS cnt FROM pending_deliveries')
+    this.stmtUpsertRecent = this.db.prepare(
+      `INSERT OR REPLACE INTO recent_events
+       (delivery_id, event, action, repo, number, author_login, status, created_at, ts)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    this.stmtUpdateRecentStatus = this.db.prepare('UPDATE recent_events SET status = ? WHERE delivery_id = ?')
+    this.stmtListRecent = this.db.prepare(
+      `SELECT delivery_id, event, action, repo, number, author_login, status, created_at
+       FROM recent_events ORDER BY ts DESC LIMIT 20`,
+    )
+  }
+
+  pruneOld() {
+    const cutoff = Date.now() - RETENTION_MS
+    this.db.prepare('DELETE FROM seen_deliveries WHERE seen_at < ?').run(cutoff)
+    this.db.prepare('DELETE FROM pending_deliveries WHERE created_at < ?').run(cutoff)
+    this.db
+      .prepare(
+        `DELETE FROM recent_events WHERE delivery_id NOT IN (
+          SELECT delivery_id FROM recent_events ORDER BY ts DESC LIMIT ?
+        )`,
+      )
+      .run(MAX_RECENT)
+    this.db
+      .prepare(
+        `DELETE FROM pending_deliveries WHERE delivery_id NOT IN (
+          SELECT delivery_id FROM pending_deliveries ORDER BY created_at DESC LIMIT ?
+        )`,
+      )
+      .run(MAX_PENDING)
+  }
+
+  /** @param {string} deliveryId */
+  isSeen(deliveryId) {
+    return Boolean(this.stmtCheckSeen.get(deliveryId))
+  }
+
+  /** @param {string} deliveryId */
+  markSeen(deliveryId) {
+    this.stmtMarkSeen.run(deliveryId, Date.now())
+  }
+
+  /** @param {any} envelope @param {string} status */
+  recordRecent(envelope, status) {
+    this.stmtUpsertRecent.run(
+      envelope.deliveryId,
+      envelope.event,
+      envelope.action,
+      envelope.repo,
+      envelope.number,
+      envelope.authorLogin,
+      status,
+      envelope.createdAt,
+      Date.now(),
+    )
+  }
+
+  /** @param {any} envelope @param {string} payloadJson */
+  enqueuePending(envelope, payloadJson) {
+    this.stmtInsertPending.run(envelope.deliveryId, envelope.repo, envelope.event, payloadJson, Date.now())
+  }
+
+  listPending() {
+    return this.stmtListPending.all()
+  }
+
+  /** @param {string} deliveryId @param {number} attempts */
+  bumpAttempt(deliveryId, attempts) {
+    this.stmtBumpAttempt.run(attempts, deliveryId)
+  }
+
+  /** @param {string} deliveryId @param {boolean} accepted */
+  ack(deliveryId, accepted) {
+    this.stmtDeletePending.run(deliveryId)
+    this.stmtUpdateRecentStatus.run(accepted ? 'acked' : 'rejected', deliveryId)
+  }
+
+  getSummary() {
+    this.pruneOld()
+    const pendingDeliveries = Number(this.stmtCountPending.get()?.cnt ?? 0)
+    const recentEvents = this.stmtListRecent.all().map((row) => ({
+      deliveryId: String(row.delivery_id),
+      event: String(row.event),
+      action: String(row.action),
+      repo: String(row.repo),
+      number: Number(row.number),
+      authorLogin: String(row.author_login),
+      status: String(row.status),
+      createdAt: String(row.created_at),
+    }))
+    return { pendingDeliveries, recentEvents }
+  }
+
+  close() {
+    this.db.close()
+  }
+}
+
+export class RelayHub {
+  /** @param {RelayStore} store */
+  constructor(store) {
+    this.store = store
+    /** @type {Map<import('ws').WebSocket, { hostId: string; bots: Array<{ botId: string; handle: string; name: string; repos: string[]; events: string[] }> }>} */
+    this.clients = new Map()
+  }
+
+  /** @param {import('ws').WebSocket} ws @param {string} hostId */
+  register(ws, hostId) {
+    this.clients.set(ws, { hostId: String(hostId || 'kettu-host').slice(0, 128), bots: [] })
+  }
+
+  /** @param {import('ws').WebSocket} ws */
+  unregister(ws) {
+    this.clients.delete(ws)
+  }
+
+  /** @param {import('ws').WebSocket} ws @param {any} data */
+  handleHello(ws, data) {
+    const existing = this.clients.get(ws)
+    if (!existing) return
+    const hostId =
+      typeof data.hostId === 'string' && data.hostId.trim()
+        ? data.hostId.trim().slice(0, 128)
+        : existing.hostId
+    const rawBots = Array.isArray(data.bots) ? data.bots : []
+    const bots = rawBots.slice(0, 32).map((b) => ({
+      botId: String(b?.botId ?? '').slice(0, 128),
+      handle: String(b?.handle ?? '').slice(0, 64),
+      name: String(b?.name ?? '').slice(0, 120),
+      repos: Array.isArray(b?.repos)
+        ? b.repos.map((r) => normalizeRepo(String(r ?? ''))).filter(Boolean)
+        : [],
+      events: normalizeEvents(b?.events),
+    }))
+    const clientState = { hostId, bots }
+    this.clients.set(ws, clientState)
+    this.flushQueuedForSocket(ws, clientState)
+  }
+
+  /** @param {any} envelope */
+  dispatchDelivery(envelope) {
+    this.store.pruneOld()
+    if (this.store.isSeen(envelope.deliveryId)) {
+      return { status: 'deduped', matchedHosts: 0 }
+    }
+    this.store.markSeen(envelope.deliveryId)
+
+    const payloadJson = JSON.stringify(envelope)
+    let delivered = 0
+    for (const [ws, state] of this.clients.entries()) {
+      if (ws.readyState !== 1) continue
+      if (!state.bots.some((bot) => botMatchesDelivery(bot, envelope))) continue
+      try {
+        ws.send(payloadJson)
+        delivered++
+      } catch {
+        // Leave for retry/queue if all sends fail.
+      }
+    }
+
+    if (delivered > 0) {
+      this.store.recordRecent(envelope, 'delivered')
+      return { status: 'delivered', matchedHosts: delivered }
+    }
+    this.store.enqueuePending(envelope, payloadJson)
+    this.store.recordRecent(envelope, 'queued')
+    return { status: 'queued', matchedHosts: 0 }
+  }
+
+  /** @param {import('ws').WebSocket} ws @param {{ hostId: string; bots: Array<{ repos: string[]; events: string[] }> }} state */
+  flushQueuedForSocket(ws, state) {
+    if (ws.readyState !== 1) return
+    for (const row of this.store.listPending()) {
+      try {
+        const envelope = JSON.parse(String(row.payload_json))
+        if (!state.bots.some((bot) => botMatchesDelivery(bot, envelope))) continue
+        ws.send(String(row.payload_json))
+        this.store.bumpAttempt(String(row.delivery_id), Number(row.attempts) + 1)
+        this.store.recordRecent(envelope, 'delivered')
+      } catch {
+        // Leave queued for next reconnect.
+      }
+    }
+  }
+
+  getState() {
+    const onlineHostIds = [...new Set([...this.clients.values()].map((c) => c.hostId))]
+    return {
+      onlineHostIds,
+      ...this.store.getSummary(),
+    }
+  }
+}

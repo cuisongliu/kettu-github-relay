@@ -120,19 +120,19 @@
 
     function statusMeta(snap) {
       if (!snap || snap.status === 'unconfigured') {
-        return { dot: 'warn', text: t('待配置 Worker 地址', 'Worker not configured') }
+        return { dot: 'warn', text: t('待配置中转服务地址', 'Relay server not configured') }
       }
       if (snap.status === 'ready') {
         return { dot: 'ok', text: t('GitHub 中转已就绪', 'GitHub Relay ready') }
       }
       if (snap.status === 'app_pending') {
-        return { dot: 'warn', text: t('Worker 在线 · 待创建 GitHub App', 'Worker online · App pending') }
+        return { dot: 'warn', text: t('中转在线 · 待创建 GitHub App', 'Relay online · App pending') }
       }
       if (snap.status === 'unauthorized') {
         return { dot: 'err', text: t('RELAY_AUTH_TOKEN 鉴权失败 (401)', 'RELAY_AUTH_TOKEN rejected (401)') }
       }
       if (snap.status === 'unreachable') {
-        return { dot: 'err', text: t('无法连接 Cloudflare Worker', 'Worker unreachable') }
+        return { dot: 'err', text: t('无法连接中转服务', 'Relay server unreachable') }
       }
       return { dot: 'err', text: t('中转服务异常', 'Relay error') }
     }
@@ -155,8 +155,8 @@
           ? `<div class="card">
               <h2>${t('3 步完成接入（比手动建 PAT 简单得多）', '3-step setup (no manual PAT required)')}</h2>
               <ol class="steps">
-                <li>${t('部署仓库内的 <code>worker/</code> 到 Cloudflare Workers，并设置 <code>RELAY_AUTH_TOKEN</code>。', 'Deploy <code>worker/</code> to Cloudflare Workers and set <code>RELAY_AUTH_TOKEN</code>.')}</li>
-                <li>${t('在插件设置填入 <strong>Worker 地址</strong> 与 <strong>RELAY_AUTH_TOKEN</strong>，然后打开 <code>/setup</code> 一键创建 GitHub App。', 'Fill <strong>Worker URL</strong> and <strong>RELAY_AUTH_TOKEN</strong> in plugin settings, then open <code>/setup</code> to create your GitHub App.')}</li>
+                <li>${t('在 Sealos App Launchpad 部署仓库内的 <code>server/</code> 镜像，设置 <code>RELAY_AUTH_TOKEN</code> 并开启公网域名。', 'Deploy the <code>server/</code> image on Sealos App Launchpad with <code>RELAY_AUTH_TOKEN</code> and a public HTTPS domain.')}</li>
+                <li>${t('在插件设置填入 <strong>中转服务地址</strong> 与 <strong>RELAY_AUTH_TOKEN</strong>，然后打开 <code>/setup</code> 一键创建 GitHub App。', 'Fill <strong>Relay URL</strong> and <strong>RELAY_AUTH_TOKEN</strong> in plugin settings, then open <code>/setup</code> to create your GitHub App.')}</li>
                 <li>${t('在 Bot 的 <strong>设置 › 入口 › 添加外部渠道 › GitHub（自建中转）</strong> 启动连接。', 'Add <strong>GitHub (Relay)</strong> under your Bot\'s <strong>Settings › Entries</strong>.')}</li>
               </ol>
             </div>`
@@ -188,7 +188,7 @@
           <div class="row">
             <div>
               <h1 class="title"><span class="dot ${meta.dot}"></span>${meta.text}</h1>
-              <p class="sub">${esc(snap.workerUrl || t('仅连接你自建的 Cloudflare Worker，不经过 Kettu 云端', 'Connects only to your self-hosted Cloudflare Worker'))}</p>
+              <p class="sub">${esc(snap.relayUrl || t('仅连接你自建的 Sealos / Docker 中转，不经过 Kettu 云端', 'Connects only to your self-hosted Sealos / Docker relay'))}</p>
             </div>
             <div class="actions">
               ${snap.setupUrl ? `<button id="btn-setup">${t('一键建 App (/setup)', 'Create App (/setup)')}</button>` : ''}

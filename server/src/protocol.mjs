@@ -14,57 +14,16 @@ export const DEFAULT_EVENTS = [
 const MAINTAINER_ASSOCIATIONS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 
-export type AuthorRole = 'owner' | 'maintainer' | 'other'
-
-export interface BotRegistration {
-  botId: string
-  handle: string
-  name: string
-  repos: string[]
-  events: string[]
-}
-
-export interface DeliveryEnvelope {
-  type: 'delivery'
-  deliveryId: string
-  event: string
-  action: string
-  installationId: number | null
-  repo: string
-  number: number
-  title: string
-  state: string
-  labels: string[]
-  commentId: number | null
-  authorId: string
-  authorLogin: string
-  authorRole: AuthorRole
-  fromBot: boolean
-  mentionHandle: string | null
-  summary: string
-  url: string
-  createdAt: string
-}
-
-export interface RecentEventSummary {
-  deliveryId: string
-  event: string
-  action: string
-  repo: string
-  number: number
-  authorLogin: string
-  status: 'delivered' | 'queued' | 'acked' | 'rejected' | 'ignored'
-  createdAt: string
-}
-
-export function clipText(text: string, max: number): string {
+/** @param {string} text @param {number} max */
+export function clipText(text, max) {
   if (text.length <= max) return text
   const end = /[\uD800-\uDBFF]/.test(text[max - 2] ?? '') ? max - 2 : max - 1
   return `${text.slice(0, end)}…`
 }
 
-export function normalizeRepo(raw: string): string | null {
-  const cleaned = raw
+/** @param {string} raw */
+export function normalizeRepo(raw) {
+  const cleaned = String(raw ?? '')
     .trim()
     .replace(/^https?:\/\/github\.com\//i, '')
     .replace(/\.git$/i, '')
@@ -72,7 +31,8 @@ export function normalizeRepo(raw: string): string | null {
   return REPO_PATTERN.test(cleaned) ? cleaned : null
 }
 
-export function normalizeEvents(raw?: unknown): string[] {
+/** @param {unknown} raw */
+export function normalizeEvents(raw) {
   if (!Array.isArray(raw)) return [...DEFAULT_EVENTS]
   const valid = raw
     .map((item) => (typeof item === 'string' ? item.trim().toLowerCase() : ''))
@@ -80,11 +40,12 @@ export function normalizeEvents(raw?: unknown): string[] {
   return valid.length > 0 ? [...new Set(valid)] : [...DEFAULT_EVENTS]
 }
 
-export function mapAuthorRole(
-  authorAssociation: string | undefined | null,
-  ownerGithubIds: Set<string>,
-  authorId: string,
-): AuthorRole {
+/**
+ * @param {string | undefined | null} authorAssociation
+ * @param {Set<string>} ownerGithubIds
+ * @param {string} authorId
+ */
+export function mapAuthorRole(authorAssociation, ownerGithubIds, authorId) {
   if (authorId && ownerGithubIds.has(authorId)) return 'owner'
   if (authorAssociation && MAINTAINER_ASSOCIATIONS.has(authorAssociation.toUpperCase())) {
     return 'maintainer'
@@ -92,7 +53,11 @@ export function mapAuthorRole(
   return 'other'
 }
 
-export function isBotUser(user: { type?: string; login?: string } | null | undefined, appSlug?: string): boolean {
+/**
+ * @param {{ type?: string; login?: string } | null | undefined} user
+ * @param {string} [appSlug]
+ */
+export function isBotUser(user, appSlug) {
   if (!user?.login) return false
   const loginLower = user.login.toLowerCase()
   if (user.type === 'Bot' || loginLower.endsWith('[bot]')) return true
@@ -100,15 +65,16 @@ export function isBotUser(user: { type?: string; login?: string } | null | undef
   return false
 }
 
-export function stripCode(text: string): string {
+/** @param {string} text */
+export function stripCode(text) {
   return text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`]*`/g, ' ')
 }
 
 /**
- * Extracts a mentioned handle from comment/issue text (ignoring fenced/inline code).
- * If `knownHandles` is provided, returns the first matching registered bot handle.
+ * @param {string} text
+ * @param {string[]} [knownHandles]
  */
-export function extractMentionHandle(text: string, knownHandles: string[] = []): string | null {
+export function extractMentionHandle(text, knownHandles = []) {
   const cleaned = stripCode(text)
   for (const raw of knownHandles) {
     const handle = raw.trim().replace(/^@/, '')
@@ -121,17 +87,25 @@ export function extractMentionHandle(text: string, knownHandles: string[] = []):
   return generic ? generic[1].toLowerCase() : null
 }
 
+/** @param {unknown} raw */
+function extractLabels(raw) {
+  if (!Array.isArray(raw)) return []
+  return raw
+    .map((item) => (typeof item?.name === 'string' ? clipText(item.name, 48) : ''))
+    .filter(Boolean)
+}
+
 /**
- * Compacts any supported GitHub webhook payload into a bounded DeliveryEnvelope (≤16 KB)
- * so WebSocket frames stay far below Kettu's 256 KB message limit.
+ * Compacts any supported GitHub webhook payload into a bounded envelope (<=16 KB).
+ * @param {{
+ *   deliveryId: string
+ *   event: string
+ *   payload: Record<string, any>
+ *   ownerGithubIds?: Set<string>
+ *   appSlug?: string
+ * }} params
  */
-export function compactWebhookEvent(params: {
-  deliveryId: string
-  event: string
-  payload: Record<string, any>
-  ownerGithubIds?: Set<string>
-  appSlug?: string
-}): DeliveryEnvelope | null {
+export function compactWebhookEvent(params) {
   const { deliveryId, event, payload, ownerGithubIds = new Set(), appSlug } = params
   const repoFull = typeof payload?.repository?.full_name === 'string' ? payload.repository.full_name : ''
   const repo = normalizeRepo(repoFull)
@@ -155,12 +129,12 @@ export function compactWebhookEvent(params: {
   let number = 0
   let title = ''
   let state = 'open'
-  let labels: string[] = []
-  let commentId: number | null = null
+  let labels = []
+  let commentId = null
   let summary = ''
   let url = typeof payload?.repository?.html_url === 'string' ? payload.repository.html_url : ''
   let authorObj = sender
-  let authorAssoc: string | undefined
+  let authorAssoc = undefined
 
   if (event === 'issues' && payload.issue) {
     const issue = payload.issue
@@ -234,7 +208,7 @@ export function compactWebhookEvent(params: {
   const fromBot = isBotUser(authorObj, appSlug)
   const authorRole = mapAuthorRole(authorAssoc, ownerGithubIds, authorId)
 
-  const envelope: DeliveryEnvelope = {
+  const envelope = {
     type: 'delivery',
     deliveryId,
     event,
@@ -256,25 +230,18 @@ export function compactWebhookEvent(params: {
     createdAt,
   }
 
-  // Enforce strict 16 KB ceiling even with multi-byte Unicode text.
-  const encoder = new TextEncoder()
-  while (encoder.encode(JSON.stringify(envelope)).byteLength > MAX_DELIVERY_BYTES && envelope.summary.length > 0) {
+  while (Buffer.byteLength(JSON.stringify(envelope), 'utf8') > MAX_DELIVERY_BYTES && envelope.summary.length > 0) {
     envelope.summary = clipText(envelope.summary, Math.floor(envelope.summary.length * 0.7))
   }
   return envelope
 }
 
-function extractLabels(raw: unknown): string[] {
-  if (!Array.isArray(raw)) return []
-  return raw
-    .map((item) => (typeof item?.name === 'string' ? clipText(item.name, 48) : ''))
-    .filter(Boolean)
-}
-
 /**
- * Checks whether a registered Bot connection should receive the given delivery.
+ * Checks whether a registered Bot connection matches a delivery.
+ * @param {{ repos: string[]; events: string[] }} bot
+ * @param {{ repo: string; event: string }} delivery
  */
-export function botMatchesDelivery(bot: BotRegistration, delivery: DeliveryEnvelope): boolean {
+export function botMatchesDelivery(bot, delivery) {
   const wantRepo = delivery.repo.toLowerCase()
   const repoMatch =
     bot.repos.length === 0 || bot.repos.some((r) => r.toLowerCase() === wantRepo)
@@ -282,7 +249,5 @@ export function botMatchesDelivery(bot: BotRegistration, delivery: DeliveryEnvel
 
   const eventMatch =
     bot.events.length === 0 || bot.events.some((ev) => ev.toLowerCase() === delivery.event.toLowerCase())
-  if (!eventMatch) return false
-
-  return true
+  return eventMatch
 }

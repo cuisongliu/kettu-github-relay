@@ -1,27 +1,15 @@
-import { createGitHubAppJwt } from './crypto.ts'
-import { RELAY_VERSION } from './protocol.ts'
+import { createGitHubAppJwt } from './crypto.mjs'
+import { RELAY_VERSION } from './protocol.mjs'
 
-const GITHUB_API = 'https://api.github.com'
 const API_VERSION = '2022-11-28'
 const USER_AGENT = `kettu-github-relay/${RELAY_VERSION}`
 
-export interface GitHubInstallationSummary {
-  installationId: number
-  accountLogin: string
-  accountType: string
-  repositorySelection: string
-  repositories: string[]
-}
+/** @type {Map<number, { token: string; expiresAtMs: number }>} */
+const tokenCache = new Map()
 
-interface CachedToken {
-  token: string
-  expiresAtMs: number
-}
-
-const tokenCache = new Map<number, CachedToken>()
-
-function escapeHtml(value: string): string {
-  return value
+/** @param {string} value */
+function escapeHtml(value) {
+  return String(value ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -29,10 +17,16 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;')
 }
 
+/** @param {string | undefined} raw */
+function normalizeApiBase(raw) {
+  return String(raw || 'https://api.github.com').trim().replace(/\/+$/, '')
+}
+
 /**
- * Builds the HTML page for one-click GitHub App creation via the Manifest flow.
+ * @param {string} origin
+ * @param {string} [suggestedName]
  */
-export function renderManifestSetupHtml(origin: string, suggestedName = 'Kettu Bot Relay'): string {
+export function renderManifestSetupHtml(origin, suggestedName = 'Kettu Bot Relay') {
   const manifest = {
     name: suggestedName,
     url: origin,
@@ -60,9 +54,6 @@ export function renderManifestSetupHtml(origin: string, suggestedName = 'Kettu B
     ],
   }
 
-  const manifestJson = escapeHtml(JSON.stringify(manifest))
-  const webhookUrl = escapeHtml(`${origin}/webhook`)
-
   return `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -82,31 +73,24 @@ export function renderManifestSetupHtml(origin: string, suggestedName = 'Kettu B
   <div class="card">
     <h1>一键创建 GitHub App（Manifest Flow）</h1>
     <p class="muted">无需手动勾选十几个权限。点击下方按钮跳转到 GitHub，确认名称后会自动创建已绑定以下 Webhook 的私有 App：</p>
-    <p><code>${webhookUrl}</code></p>
+    <p><code>${escapeHtml(`${origin}/webhook`)}</code></p>
     <form action="https://github.com/settings/apps/new" method="post">
-      <input type="hidden" name="manifest" value="${manifestJson}" />
+      <input type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}" />
       <button type="submit">前往 GitHub 创建 App</button>
     </form>
-    <p class="muted" style="margin-top:16px">创建完成后将自动回到 <code>/setup/callback</code>，按页面指引执行 <code>scripts/convert-pem.sh</code> 并写入 Cloudflare Worker Secrets。</p>
+    <p class="muted" style="margin-top:16px">创建完成后将自动回到 <code>/setup/callback</code>，直接把环境变量填回 Sealos 控制台重启即可（Node.js 原生支持 PKCS#1/PKCS#8，无需转换私钥格式）。</p>
   </div>
 </body>
 </html>`
 }
 
-/**
- * Renders the manifest callback result safely without logging credentials server-side.
- */
-export function renderManifestCallbackHtml(appData: {
-  id?: number
-  slug?: string
-  webhook_secret?: string
-  pem?: string
-}): string {
+/** @param {{ id?: number; slug?: string; webhook_secret?: string; pem?: string }} appData */
+export function renderManifestCallbackHtml(appData) {
   const id = escapeHtml(String(appData.id ?? ''))
   const slug = escapeHtml(String(appData.slug ?? ''))
   const hasPem = Boolean(appData.pem)
   const hasSecret = Boolean(appData.webhook_secret)
-  const installUrl = slug ? `https://github.com/apps/${encodeURIComponent(slug)}/installations/new` : ''
+  const installUrl = slug ? `https://github.com/apps/${encodeURIComponent(String(appData.slug))}/installations/new` : ''
 
   return `<!doctype html>
 <html lang="zh-CN">
@@ -125,31 +109,27 @@ export function renderManifestCallbackHtml(appData: {
 <body>
   <div class="card">
     <h1>GitHub App 已创建：${slug || id}</h1>
-    <div class="warn"><strong>安全提示：</strong>以下私钥与 Webhook Secret 仅在本页面一次性显示，Worker 未将其写入日志或数据库。请立刻写入 Cloudflare Secrets。</div>
-    <h3>1. 写入环境变量与 Secrets</h3>
-    <pre>npx wrangler secret put GITHUB_APP_ID        # 输入: ${id}
-npx wrangler secret put GITHUB_WEBHOOK_SECRET # 粘贴下方 Webhook Secret
-# 将下方私钥保存为 app.pem 后转换格式（Web Crypto 需 PKCS#8）：
-./scripts/convert-pem.sh app.pem app.pkcs8.pem
-npx wrangler secret put GITHUB_APP_PRIVATE_KEY &lt; app.pkcs8.pem
-rm -f app.pem app.pkcs8.pem</pre>
-    <h3>2. 同步 App Slug 到 wrangler.jsonc</h3>
-    <pre>"vars": { "APP_SLUG": "${slug}" }</pre>
+    <div class="warn"><strong>安全提示：</strong>以下私钥与 Webhook Secret 仅在本页面一次性显示，服务端未将其写入日志或数据库。</div>
+    <h3>填入 Sealos App Launchpad 环境变量并重启</h3>
+    <pre>APP_SLUG=${slug}
+GITHUB_APP_ID=${id}
+GITHUB_WEBHOOK_SECRET=&lt;粘贴下方 Webhook Secret&gt;
+GITHUB_APP_PRIVATE_KEY=&lt;直接粘贴下方 PEM，换行可用 \\n 代替&gt;</pre>
     ${hasSecret ? `<h3>Webhook Secret</h3><textarea readonly>${escapeHtml(appData.webhook_secret ?? '')}</textarea>` : ''}
-    ${hasPem ? `<h3>Private Key (PKCS#1 PEM)</h3><textarea readonly>${escapeHtml(appData.pem ?? '')}</textarea>` : ''}
+    ${hasPem ? `<h3>Private Key (PEM — 直接可用，无需转格式)</h3><textarea readonly>${escapeHtml(appData.pem ?? '')}</textarea>` : ''}
     ${installUrl ? `<p style="margin-top:20px"><a href="${escapeHtml(installUrl)}">下一步：安装 GitHub App 到目标仓库 →</a></p>` : ''}
   </div>
 </body>
 </html>`
 }
 
-export async function exchangeManifestCode(code: string): Promise<{
-  id?: number
-  slug?: string
-  webhook_secret?: string
-  pem?: string
-}> {
-  const res = await fetch(`${GITHUB_API}/app-manifests/${encodeURIComponent(code)}/conversions`, {
+/**
+ * @param {string} code
+ * @param {string} [apiBase]
+ */
+export async function exchangeManifestCode(code, apiBase) {
+  const base = normalizeApiBase(apiBase)
+  const res = await fetch(`${base}/app-manifests/${encodeURIComponent(code)}/conversions`, {
     method: 'POST',
     headers: {
       accept: 'application/vnd.github+json',
@@ -157,28 +137,21 @@ export async function exchangeManifestCode(code: string): Promise<{
       'user-agent': USER_AGENT,
     },
   })
-  if (!res.ok) {
-    throw new Error(`Manifest conversion failed (HTTP ${res.status}).`)
-  }
-  return (await res.json()) as {
-    id?: number
-    slug?: string
-    webhook_secret?: string
-    pem?: string
-  }
+  if (!res.ok) throw new Error(`Manifest conversion failed (HTTP ${res.status}).`)
+  return await res.json()
 }
 
-export async function getInstallationToken(
-  appId: string,
-  privateKeyPem: string,
-  installationId: number,
-): Promise<string> {
+/**
+ * @param {{ appId: string; privateKeyPem: string; installationId: number; apiBase?: string }} params
+ */
+export async function getInstallationToken({ appId, privateKeyPem, installationId, apiBase }) {
   const cached = tokenCache.get(installationId)
   if (cached && cached.expiresAtMs - Date.now() > 5 * 60_000) {
     return cached.token
   }
-  const jwt = await createGitHubAppJwt(appId, privateKeyPem)
-  const res = await fetch(`${GITHUB_API}/app/installations/${installationId}/access_tokens`, {
+  const base = normalizeApiBase(apiBase)
+  const jwt = createGitHubAppJwt(appId, privateKeyPem)
+  const res = await fetch(`${base}/app/installations/${installationId}/access_tokens`, {
     method: 'POST',
     headers: {
       authorization: `Bearer ${jwt}`,
@@ -190,19 +163,20 @@ export async function getInstallationToken(
   if (!res.ok) {
     throw new Error(`Failed to mint installation token for ${installationId} (HTTP ${res.status}).`)
   }
-  const data = (await res.json()) as { token?: string; expires_at?: string }
+  const data = await res.json()
   if (!data.token) throw new Error('GitHub returned empty installation token.')
   const expiresAtMs = data.expires_at ? Date.parse(data.expires_at) : Date.now() + 55 * 60_000
   tokenCache.set(installationId, { token: data.token, expiresAtMs })
   return data.token
 }
 
-export async function listAppInstallations(
-  appId: string,
-  privateKeyPem: string,
-): Promise<GitHubInstallationSummary[]> {
-  const jwt = await createGitHubAppJwt(appId, privateKeyPem)
-  const res = await fetch(`${GITHUB_API}/app/installations?per_page=50`, {
+/**
+ * @param {{ appId: string; privateKeyPem: string; apiBase?: string }} params
+ */
+export async function listAppInstallations({ appId, privateKeyPem, apiBase }) {
+  const base = normalizeApiBase(apiBase)
+  const jwt = createGitHubAppJwt(appId, privateKeyPem)
+  const res = await fetch(`${base}/app/installations?per_page=50`, {
     headers: {
       authorization: `Bearer ${jwt}`,
       accept: 'application/vnd.github+json',
@@ -213,17 +187,13 @@ export async function listAppInstallations(
   if (!res.ok) {
     throw new Error(`Failed to list installations (HTTP ${res.status}).`)
   }
-  const list = (await res.json()) as Array<{
-    id: number
-    account?: { login?: string; type?: string }
-    repository_selection?: string
-  }>
-  const results: GitHubInstallationSummary[] = []
+  const list = await res.json()
+  const results = []
   for (const item of list) {
-    let repositories: string[] = []
+    let repositories = []
     try {
-      const token = await getInstallationToken(appId, privateKeyPem, item.id)
-      const reposRes = await fetch(`${GITHUB_API}/installation/repositories?per_page=100`, {
+      const token = await getInstallationToken({ appId, privateKeyPem, installationId: item.id, apiBase: base })
+      const reposRes = await fetch(`${base}/installation/repositories?per_page=100`, {
         headers: {
           authorization: `Bearer ${token}`,
           accept: 'application/vnd.github+json',
@@ -232,7 +202,7 @@ export async function listAppInstallations(
         },
       })
       if (reposRes.ok) {
-        const reposData = (await reposRes.json()) as { repositories?: Array<{ full_name?: string }> }
+        const reposData = await reposRes.json()
         repositories = (reposData.repositories ?? [])
           .map((r) => (typeof r.full_name === 'string' ? r.full_name : ''))
           .filter(Boolean)
@@ -251,16 +221,13 @@ export async function listAppInstallations(
   return results
 }
 
-export async function postAppComment(params: {
-  appId: string
-  privateKeyPem: string
-  installationId: number
-  repo: string
-  number: number
-  body: string
-}): Promise<void> {
-  const token = await getInstallationToken(params.appId, params.privateKeyPem, params.installationId)
-  const res = await fetch(`${GITHUB_API}/repos/${params.repo}/issues/${params.number}/comments`, {
+/**
+ * @param {{ appId: string; privateKeyPem: string; installationId: number; repo: string; number: number; body: string; apiBase?: string }} params
+ */
+export async function postAppComment({ appId, privateKeyPem, installationId, repo, number, body, apiBase }) {
+  const base = normalizeApiBase(apiBase)
+  const token = await getInstallationToken({ appId, privateKeyPem, installationId, apiBase: base })
+  const res = await fetch(`${base}/repos/${repo}/issues/${number}/comments`, {
     method: 'POST',
     headers: {
       authorization: `Bearer ${token}`,
@@ -269,26 +236,23 @@ export async function postAppComment(params: {
       'user-agent': USER_AGENT,
       'content-type': 'application/json',
     },
-    body: JSON.stringify({ body: params.body }),
+    body: JSON.stringify({ body }),
   })
   if (!res.ok) {
-    throw new Error(`GitHub comment POST failed (${params.repo}#${params.number}, HTTP ${res.status}).`)
+    throw new Error(`GitHub comment POST failed (${repo}#${number}, HTTP ${res.status}).`)
   }
 }
 
-export async function addAppEyesReaction(params: {
-  appId: string
-  privateKeyPem: string
-  installationId: number
-  repo: string
-  number: number
-  commentId?: number | null
-}): Promise<void> {
-  const token = await getInstallationToken(params.appId, params.privateKeyPem, params.installationId)
-  const path = params.commentId
-    ? `/repos/${params.repo}/issues/comments/${params.commentId}/reactions`
-    : `/repos/${params.repo}/issues/${params.number}/reactions`
-  const res = await fetch(`${GITHUB_API}${path}`, {
+/**
+ * @param {{ appId: string; privateKeyPem: string; installationId: number; repo: string; number: number; commentId?: number | null; apiBase?: string }} params
+ */
+export async function addAppEyesReaction({ appId, privateKeyPem, installationId, repo, number, commentId, apiBase }) {
+  const base = normalizeApiBase(apiBase)
+  const token = await getInstallationToken({ appId, privateKeyPem, installationId, apiBase: base })
+  const path = commentId
+    ? `/repos/${repo}/issues/comments/${commentId}/reactions`
+    : `/repos/${repo}/issues/${number}/reactions`
+  const res = await fetch(`${base}${path}`, {
     method: 'POST',
     headers: {
       authorization: `Bearer ${token}`,
@@ -300,6 +264,6 @@ export async function addAppEyesReaction(params: {
     body: JSON.stringify({ content: 'eyes' }),
   })
   if (!res.ok) {
-    throw new Error(`GitHub eyes reaction failed (${params.repo}#${params.number}, HTTP ${res.status}).`)
+    throw new Error(`GitHub eyes reaction failed (${repo}#${number}, HTTP ${res.status}).`)
   }
 }
