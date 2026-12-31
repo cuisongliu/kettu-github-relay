@@ -2,7 +2,7 @@ import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
-import { verifyBearerToken, verifyGitHubSignature } from './crypto.mjs'
+import { verifyBearerToken, verifyGitHubSignature, verifySetupAuth } from './crypto.mjs'
 import {
   addAppEyesReaction,
   exchangeManifestCode,
@@ -192,22 +192,40 @@ export function createRelayServer(options = {}) {
         return
       }
 
+      if (url.pathname === '/setup' || url.pathname === '/setup/callback') {
+        if (!config.relayAuthToken) {
+          res
+            .writeHead(503, { 'cache-control': 'no-store' })
+            .end('RELAY_AUTH_TOKEN must be configured before accessing /setup.')
+          return
+        }
+        if (!verifySetupAuth(req.headers.authorization, config.relayAuthToken)) {
+          res
+            .writeHead(401, {
+              'www-authenticate': 'Basic realm="Kettu GitHub Relay Setup", charset="UTF-8"',
+              'cache-control': 'no-store',
+            })
+            .end('Authentication required. Enter any username (e.g. admin) and RELAY_AUTH_TOKEN as password.')
+          return
+        }
+      }
+
       if (url.pathname === '/setup' && method === 'GET') {
-        sendHtml(res, 200, renderManifestSetupHtml(origin))
+        sendHtml(res, 200, renderManifestSetupHtml(origin), { 'cache-control': 'no-store' })
         return
       }
 
       if (url.pathname === '/setup/callback' && method === 'GET') {
         const code = url.searchParams.get('code')
         if (!code) {
-          res.writeHead(400).end('Missing manifest code parameter.')
+          res.writeHead(400, { 'cache-control': 'no-store' }).end('Missing manifest code parameter.')
           return
         }
         try {
           const appData = await exchangeManifestCode(code, config.githubApiBase)
           sendHtml(res, 200, renderManifestCallbackHtml(appData), { 'cache-control': 'no-store' })
         } catch (err) {
-          res.writeHead(502).end(err instanceof Error ? err.message : 'Manifest conversion failed')
+          res.writeHead(502, { 'cache-control': 'no-store' }).end(err instanceof Error ? err.message : 'Manifest conversion failed')
         }
         return
       }

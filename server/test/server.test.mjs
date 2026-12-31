@@ -10,6 +10,7 @@ import {
   timingSafeEqualString,
   verifyBearerToken,
   verifyGitHubSignature,
+  verifySetupAuth,
 } from '../src/crypto.mjs'
 import { renderManifestCallbackHtml, renderManifestSetupHtml } from '../src/github.mjs'
 import { createRelayServer } from '../src/index.mjs'
@@ -82,9 +83,11 @@ test('compactWebhookEvent trims oversized unicode payload <= 16 KB and maps role
   assert.equal(botMatchesDelivery({ repos: ['cuisongliu/kettu-github-relay'], events: ['issue_comment'] }, env), true)
 })
 
-test('manifest HTML escapes values and highlights Sealos env vars', () => {
+test('manifest HTML escapes values, supports org creation and public default, and highlights Sealos env vars', () => {
   const setup = renderManifestSetupHtml('https://relay.sealos.run')
   assert.ok(setup.includes('https://relay.sealos.run/webhook'))
+  assert.ok(setup.includes('&quot;public&quot;:true'))
+  assert.ok(setup.includes('https://github.com/organizations/'))
   const cb = renderManifestCallbackHtml({ id: 5, slug: 'a<b>', webhook_secret: 's<1>', pem: '---KEY---' })
   assert.ok(cb.includes('a&lt;b&gt;'))
   assert.ok(!cb.includes('a<b>'))
@@ -208,5 +211,51 @@ test('RelayStore creates and persists file-backed SQLite DB in target DATA_DIR',
     assert.equal(fs.existsSync(dbPath), true)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('/setup and /setup/callback enforce auth (Basic/Bearer) and fail closed without token', async () => {
+  const basicOk = `Basic ${Buffer.from('admin:secret_setup_tok').toString('base64')}`
+  const basicBad = `Basic ${Buffer.from('admin:wrong').toString('base64')}`
+  assert.equal(verifySetupAuth(basicOk, 'secret_setup_tok'), true)
+  assert.equal(verifySetupAuth('Bearer secret_setup_tok', 'secret_setup_tok'), true)
+  assert.equal(verifySetupAuth(basicBad, 'secret_setup_tok'), false)
+  assert.equal(verifySetupAuth(undefined, 'secret_setup_tok'), false)
+
+  const appWithTok = createRelayServer({
+    dbPath: ':memory:',
+    env: { RELAY_AUTH_TOKEN: 'secret_setup_tok' },
+  })
+  await new Promise((resolve) => appWithTok.server.listen(0, '127.0.0.1', resolve))
+  const baseWithTok = `http://127.0.0.1:${appWithTok.server.address().port}`
+  try {
+    const r1 = await fetch(`${baseWithTok}/setup`)
+    assert.equal(r1.status, 401)
+    assert.match(r1.headers.get('www-authenticate') ?? '', /Basic/i)
+
+    const r2 = await fetch(`${baseWithTok}/setup/callback?code=abc`)
+    assert.equal(r2.status, 401)
+
+    const r3 = await fetch(`${baseWithTok}/setup`, { headers: { authorization: basicBad } })
+    assert.equal(r3.status, 401)
+
+    const r4 = await fetch(`${baseWithTok}/setup`, { headers: { authorization: basicOk } })
+    assert.equal(r4.status, 200)
+    assert.match(await r4.text(), /org-input/)
+
+    const r5 = await fetch(`${baseWithTok}/setup`, { headers: { authorization: 'Bearer secret_setup_tok' } })
+    assert.equal(r5.status, 200)
+  } finally {
+    await appWithTok.close()
+  }
+
+  const appNoTok = createRelayServer({ dbPath: ':memory:', env: {} })
+  await new Promise((resolve) => appNoTok.server.listen(0, '127.0.0.1', resolve))
+  const baseNoTok = `http://127.0.0.1:${appNoTok.server.address().port}`
+  try {
+    const r = await fetch(`${baseNoTok}/setup`)
+    assert.equal(r.status, 503)
+  } finally {
+    await appNoTok.close()
   }
 })
