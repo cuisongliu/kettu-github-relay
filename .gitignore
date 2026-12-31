@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+*.pem
+*.pkcs8.pem
+.DS_Store

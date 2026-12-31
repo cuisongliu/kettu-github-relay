@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>GitHub Relay Console</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+      background: var(--bg-app, #fafafa);
+      color: var(--text-primary, #18181b);
+      line-height: 1.5;
+      font-size: 13px;
+    }
+    .wrap { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .card {
+      background: var(--bg-surface, #ffffff);
+      border: 1px solid var(--border-default, #e4e4e7);
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+    .title { font-size: 16px; font-weight: 600; margin: 0; display: flex; align-items: center; gap: 8px; }
+    .sub { color: var(--text-secondary, #52525b); font-size: 12px; margin: 4px 0 0; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--text-secondary, #a1a1aa); display: inline-block; }
+    .dot.ok { background: var(--success, #16a34a); }
+    .dot.warn { background: var(--warning, #d97706); }
+    .dot.err { background: var(--danger, #dc2626); }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    button {
+      border: 1px solid var(--border-default, #d4d4d8);
+      background: var(--bg-surface, #fff);
+      color: var(--text-primary, #18181b);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    button.primary {
+      background: var(--text-primary, #18181b);
+      color: var(--bg-surface, #fff);
+      border-color: transparent;
+    }
+    button:disabled { opacity: 0.55; cursor: wait; }
+    .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+    @media (max-width: 600px) { .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .metric {
+      background: var(--bg-subtle, #f4f4f5);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .metric-label { color: var(--text-secondary, #52525b); font-size: 11px; }
+    .metric-val { font-size: 18px; font-weight: 600; margin-top: 2px; }
+    .alert {
+      border: 1px solid var(--danger, #dc2626);
+      background: color-mix(in srgb, var(--danger, #dc2626) 8%, transparent);
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 12px;
+    }
+    .steps { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+    .chip {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--bg-subtle, #f4f4f5);
+      border: 1px solid var(--border-default, #e4e4e7);
+    }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; }
+    th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--border-default, #e4e4e7); }
+    th { color: var(--text-secondary, #52525b); font-weight: 500; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
+    .empty { color: var(--text-secondary, #71717a); font-size: 12px; padding: 8px 0; }
+    h2 { font-size: 13px; margin: 0 0 6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap" id="app"></div>
+  <script>
+    const app = document.getElementById('app')
+    let currentLocale = (typeof kettu !== 'undefined' && kettu.locale) || 'en'
+    let loading = true
+    let snapshot = null
+
+    function isZh() {
+      return String(currentLocale || '').toLowerCase().startsWith('zh')
+    }
+
+    function t(zh, en) {
+      return isZh() ? zh : en
+    }
+
+    function esc(s) {
+      return String(s ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+    }
+
+    function requestLoad() {
+      loading = true
+      render()
+      if (typeof kettu !== 'undefined') {
+        kettu.postMessage({ type: 'load' })
+      }
+    }
+
+    function openExternal(url) {
+      if (typeof kettu !== 'undefined' && url) {
+        kettu.postMessage({ type: 'openUrl', url })
+      }
+    }
+
+    function statusMeta(snap) {
+      if (!snap || snap.status === 'unconfigured') {
+        return { dot: 'warn', text: t('待配置 Worker 地址', 'Worker not configured') }
+      }
+      if (snap.status === 'ready') {
+        return { dot: 'ok', text: t('GitHub 中转已就绪', 'GitHub Relay ready') }
+      }
+      if (snap.status === 'app_pending') {
+        return { dot: 'warn', text: t('Worker 在线 · 待创建 GitHub App', 'Worker online · App pending') }
+      }
+      if (snap.status === 'unauthorized') {
+        return { dot: 'err', text: t('RELAY_AUTH_TOKEN 鉴权失败 (401)', 'RELAY_AUTH_TOKEN rejected (401)') }
+      }
+      if (snap.status === 'unreachable') {
+        return { dot: 'err', text: t('无法连接 Cloudflare Worker', 'Worker unreachable') }
+      }
+      return { dot: 'err', text: t('中转服务异常', 'Relay error') }
+    }
+
+    function render() {
+      if (loading && !snapshot) {
+        app.innerHTML = `<div class="card"><div class="sub">${t('正在加载中转状态…', 'Loading relay status…')}</div></div>`
+        return
+      }
+      const snap = snapshot || { status: 'unconfigured', activeConnections: 0, onlineHostIds: [], pendingDeliveries: 0, installations: [], recentEvents: [] }
+      const meta = statusMeta(snap)
+      const repos = (snap.installations || []).flatMap((item) => item.repositories || [])
+
+      const alertHtml = snap.errorMessage
+        ? `<div class="alert"><strong>${t('连接异常：', 'Connection error: ')}</strong>${esc(snap.errorMessage)}</div>`
+        : ''
+
+      const wizardHtml =
+        snap.status === 'unconfigured' || snap.status === 'app_pending'
+          ? `<div class="card">
+              <h2>${t('3 步完成接入（比手动建 PAT 简单得多）', '3-step setup (no manual PAT required)')}</h2>
+              <ol class="steps">
+                <li>${t('部署仓库内的 <code>worker/</code> 到 Cloudflare Workers，并设置 <code>RELAY_AUTH_TOKEN</code>。', 'Deploy <code>worker/</code> to Cloudflare Workers and set <code>RELAY_AUTH_TOKEN</code>.')}</li>
+                <li>${t('在插件设置填入 <strong>Worker 地址</strong> 与 <strong>RELAY_AUTH_TOKEN</strong>，然后打开 <code>/setup</code> 一键创建 GitHub App。', 'Fill <strong>Worker URL</strong> and <strong>RELAY_AUTH_TOKEN</strong> in plugin settings, then open <code>/setup</code> to create your GitHub App.')}</li>
+                <li>${t('在 Bot 的 <strong>设置 › 入口 › 添加外部渠道 › GitHub（自建中转）</strong> 启动连接。', 'Add <strong>GitHub (Relay)</strong> under your Bot\'s <strong>Settings › Entries</strong>.')}</li>
+              </ol>
+            </div>`
+          : ''
+
+      const reposHtml =
+        repos.length > 0
+          ? `<div class="chips">${repos.map((r) => `<span class="chip">${esc(r)}</span>`).join('')}</div>`
+          : `<div class="empty">${t('暂未检测到已安装的仓库。', 'No installed repositories detected yet.')}</div>`
+
+      const events = snap.recentEvents || []
+      const eventsHtml =
+        events.length > 0
+          ? `<table>
+              <thead><tr><th>${t('事件', 'Event')}</th><th>${t('仓库', 'Repo')}</th><th>${t('作者', 'Author')}</th><th>${t('状态', 'Status')}</th></tr></thead>
+              <tbody>
+                ${events.map((ev) => `<tr>
+                  <td class="mono">${esc(ev.event)}.${esc(ev.action)}</td>
+                  <td class="mono">${esc(ev.repo)}${ev.number ? '#' + esc(ev.number) : ''}</td>
+                  <td>@${esc(ev.authorLogin)}</td>
+                  <td class="mono">${esc(ev.status)}</td>
+                </tr>`).join('')}
+              </tbody>
+            </table>`
+          : `<div class="empty">${t('暂无 Webhook 投递记录。', 'No webhook deliveries yet.')}</div>`
+
+      app.innerHTML = `
+        <div class="card">
+          <div class="row">
+            <div>
+              <h1 class="title"><span class="dot ${meta.dot}"></span>${meta.text}</h1>
+              <p class="sub">${esc(snap.workerUrl || t('仅连接你自建的 Cloudflare Worker，不经过 Kettu 云端', 'Connects only to your self-hosted Cloudflare Worker'))}</p>
+            </div>
+            <div class="actions">
+              ${snap.setupUrl ? `<button id="btn-setup">${t('一键建 App (/setup)', 'Create App (/setup)')}</button>` : ''}
+              ${snap.installUrl ? `<button id="btn-install">${t('安装/管理仓库', 'Manage Repos')}</button>` : ''}
+              <button class="primary" id="btn-refresh" ${loading ? 'disabled' : ''}>${t('刷新', 'Refresh')}</button>
+            </div>
+          </div>
+          <div class="metrics">
+            <div class="metric"><div class="metric-label">${t('本机活跃连接', 'Active Bots')}</div><div class="metric-val">${esc(snap.activeConnections)}</div></div>
+            <div class="metric"><div class="metric-label">${t('在线主机', 'Online Hosts')}</div><div class="metric-val">${esc((snap.onlineHostIds || []).length)}</div></div>
+            <div class="metric"><div class="metric-label">${t('已授权仓库', 'Repos')}</div><div class="metric-val">${esc(repos.length)}</div></div>
+            <div class="metric"><div class="metric-label">${t('离线待补发', 'Queued')}</div><div class="metric-val">${esc(snap.pendingDeliveries)}</div></div>
+          </div>
+        </div>
+        ${alertHtml}
+        ${wizardHtml}
+        <div class="card">
+          <h2>${t('已安装 GitHub App 的仓库', 'Installed Repositories')}</h2>
+          ${reposHtml}
+        </div>
+        <div class="card">
+          <h2>${t('最近 Webhook 投递记录', 'Recent Webhook Deliveries')}</h2>
+          ${eventsHtml}
+        </div>
+      `
+
+      const btnRefresh = document.getElementById('btn-refresh')
+      if (btnRefresh) btnRefresh.onclick = requestLoad
+      const btnSetup = document.getElementById('btn-setup')
+      if (btnSetup && snap.setupUrl) btnSetup.onclick = () => openExternal(snap.setupUrl)
+      const btnInstall = document.getElementById('btn-install')
+      if (btnInstall && snap.installUrl) btnInstall.onclick = () => openExternal(snap.installUrl)
+    }
+
+    if (typeof kettu !== 'undefined') {
+      kettu.onMessage((msg) => {
+        if (msg && msg.type === 'state') {
+          loading = false
+          if (msg.locale) currentLocale = msg.locale
+          snapshot = msg.snapshot
+          render()
+        }
+      })
+      kettu.onLocale((loc) => {
+        currentLocale = loc
+        render()
+      })
+      kettu.onTheme(() => render())
+      requestLoad()
+    } else {
+      loading = false
+      render()
+    }
+  </script>
+</body>
+</html>

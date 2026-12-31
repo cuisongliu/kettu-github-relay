@@ -1,0 +1,164 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "github-relay-bot",
+  "displayName": "GitHub Relay Bot",
+  "version": "0.1.0",
+  "description": "GitHub webhooks via your own Cloudflare Worker relay.",
+  "author": { "name": "cuisongliu" },
+  "homepage": "https://github.com/cuisongliu/kettu-github-relay",
+  "repository": "https://github.com/cuisongliu/kettu-github-relay",
+  "license": "MIT",
+  "keywords": ["github", "bot", "webhook", "cloudflare-worker", "channel", "relay", "issues", "pull-requests"],
+  "extensions": {
+    "sh.kettu": {
+      "format": 1,
+      "category": "bots",
+      "kettu": ">=0.1.98 || 0.0.0",
+      "title": { "en": "GitHub Relay Bot", "zh-CN": "GitHub 自建中转 Bot" },
+      "description": {
+        "en": "Real-time GitHub App webhook relay via your own Cloudflare Worker.",
+        "zh-CN": "通过自建 Cloudflare Worker 实时监听 GitHub 事件并回帖。"
+      },
+      "script": "./sh.kettu/main.js",
+      "api": 1,
+      "permissions": [
+        "bots.bridge",
+        "network.custom",
+        "system.open"
+      ],
+      "settings": [
+        {
+          "key": "defaultWorkerUrl",
+          "type": "url",
+          "title": { "en": "Relay Worker URL (optional)", "zh-CN": "中转 Worker 地址（可选）" },
+          "description": {
+            "en": "Your self-hosted Cloudflare Worker origin (for example https://kettu-github-relay.example.workers.dev) used by the setup & status console.",
+            "zh-CN": "你的自建 Cloudflare Worker 地址（例如 https://kettu-github-relay.example.workers.dev），用于插件配置向导与状态面板。"
+          }
+        },
+        {
+          "key": "defaultRelayToken",
+          "type": "secret",
+          "title": { "en": "Relay auth token (optional)", "zh-CN": "中转鉴权 Token（可选）" },
+          "description": {
+            "en": "Matches RELAY_AUTH_TOKEN stored on your Worker. Kept in this computer's keychain and sent only to your Worker URL.",
+            "zh-CN": "与 Worker 侧 RELAY_AUTH_TOKEN 一致。仅存于本机钥匙串，仅发送至你填写的 Worker 地址。"
+          }
+        }
+      ],
+      "botChannels": [
+        {
+          "id": "github",
+          "shortLabel": "GH",
+          "title": { "en": "GitHub (Relay)", "zh-CN": "GitHub（自建中转）" },
+          "description": {
+            "en": "Real-time webhooks pushed from your self-hosted Cloudflare Worker + GitHub App.",
+            "zh-CN": "由你自建的 Cloudflare Worker + GitHub App 实时推送 GitHub Webhook 事件。"
+          },
+          "howToAsk": "@{{handle}} <task>",
+          "capabilities": {
+            "direct": false,
+            "group": true,
+            "pairing": false,
+            "scopes": true,
+            "replyModes": ["summary", "full"]
+          },
+          "roles": [
+            {
+              "id": "maintainer",
+              "title": { "en": "Maintainers", "zh-CN": "维护者" },
+              "description": {
+                "en": "Repository owner, organization members, and invited collaborators.",
+                "zh-CN": "仓库所有者、所在组织成员和受邀协作者。"
+              },
+              "default": "ask"
+            },
+            {
+              "id": "other",
+              "title": { "en": "Everyone else", "zh-CN": "其他人" },
+              "description": {
+                "en": "Anyone can write in a public repository, so they can ask at most.",
+                "zh-CN": "公开仓库中任何人均可发言，因此最多只能提问。"
+              },
+              "default": "ignore",
+              "choices": ["ignore", "ask"]
+            }
+          ],
+          "connection": {
+            "noun": { "en": "GitHub relay", "zh-CN": "GitHub 中转连接" },
+            "help": {
+              "en": "Enter your Cloudflare Worker URL and RELAY_AUTH_TOKEN. Optionally limit repositories or event types.",
+              "zh-CN": "填写你的 Cloudflare Worker 地址与 RELAY_AUTH_TOKEN；可按需筛选监听仓库与事件类型。"
+            },
+            "ownerIdentity": "connection",
+            "fields": [
+              {
+                "key": "workerUrl",
+                "type": "url",
+                "required": true,
+                "title": { "en": "Relay Worker URL", "zh-CN": "中转 Worker 地址" },
+                "description": {
+                  "en": "Origin of your self-hosted Cloudflare Worker, e.g. https://kettu-github-relay.you.workers.dev.",
+                  "zh-CN": "自建 Cloudflare Worker 根地址，例如 https://kettu-github-relay.you.workers.dev。"
+                }
+              },
+              {
+                "key": "relayToken",
+                "type": "secret",
+                "required": true,
+                "title": { "en": "Relay auth token", "zh-CN": "中转鉴权 Token" },
+                "description": {
+                  "en": "Matches RELAY_AUTH_TOKEN on your Worker (stored in this computer's keychain).",
+                  "zh-CN": "与 Worker 侧 RELAY_AUTH_TOKEN 一致（仅存本机钥匙串）。"
+                }
+              },
+              {
+                "key": "repos",
+                "type": "string",
+                "title": { "en": "Repositories (optional)", "zh-CN": "监听仓库（可选）" },
+                "description": {
+                  "en": "Comma-separated owner/repo filter. Leave empty to listen to all repos where your GitHub App is installed.",
+                  "zh-CN": "逗号分隔的 owner/repo 列表。留空表示监听 GitHub App 已安装的全部仓库。"
+                }
+              },
+              {
+                "key": "events",
+                "type": "string",
+                "title": { "en": "Events (optional)", "zh-CN": "订阅事件（可选）" },
+                "description": {
+                  "en": "Comma-separated GitHub event names. Default: issues,issue_comment,pull_request,pull_request_review,pull_request_review_comment,check_run,workflow_run.",
+                  "zh-CN": "逗号分隔的事件名。默认：issues,issue_comment,pull_request,pull_request_review,pull_request_review_comment,check_run,workflow_run。"
+                }
+              }
+            ]
+          }
+        }
+      ],
+      "views": [
+        {
+          "id": "status",
+          "kind": "custom",
+          "title": { "en": "GitHub Relay Console", "zh-CN": "GitHub 中转控制台" },
+          "description": {
+            "en": "Setup wizard, Worker health, installed repositories, online hosts, and recent webhook deliveries.",
+            "zh-CN": "配置向导、Worker 健康状态、已安装仓库、在线主机与最近 Webhook 投递记录。"
+          },
+          "icon": "globe",
+          "page": true,
+          "entry": "./sh.kettu/ui/index.html",
+          "fallback": "status-detail"
+        },
+        {
+          "id": "status-detail",
+          "kind": "detail",
+          "title": { "en": "GitHub Relay Status", "zh-CN": "GitHub 中转状态" },
+          "description": {
+            "en": "Fallback status view for clients without custom view support.",
+            "zh-CN": "不支持自定义视图时的兜底状态页。"
+          },
+          "icon": "globe"
+        }
+      ]
+    }
+  }
+}
