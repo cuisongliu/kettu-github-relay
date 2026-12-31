@@ -2,7 +2,7 @@ name: Build Sealos Relay Image
 
 on:
   push:
-    branches: [master, main, feat/init-relay-and-plugin]
+    branches: [main, 'fix/**']
     paths:
       - 'server/**'
       - '.github/workflows/server-image.yml'

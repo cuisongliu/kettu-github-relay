@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import crypto from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import test from 'node:test'
 import WebSocket from 'ws'
 import {
@@ -10,6 +13,7 @@ import {
 } from '../src/crypto.mjs'
 import { renderManifestCallbackHtml, renderManifestSetupHtml } from '../src/github.mjs'
 import { createRelayServer } from '../src/index.mjs'
+import { RelayStore } from '../src/store.mjs'
 import {
   botMatchesDelivery,
   compactWebhookEvent,
@@ -190,5 +194,19 @@ test('end-to-end HTTP + SQLite queue + WebSocket replay and dedup', async () => 
     assert.equal(stateAfter.recentEvents[0].status, 'acked')
   } finally {
     await app.close()
+  }
+})
+
+test('RelayStore creates and persists file-backed SQLite DB in target DATA_DIR', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kettu-relay-test-'))
+  try {
+    const dbPath = path.join(dir, 'nested', 'relay.db')
+    const store = new RelayStore(dbPath)
+    store.markSeen('file-deliv-1')
+    assert.equal(store.isSeen('file-deliv-1'), true)
+    store.close()
+    assert.equal(fs.existsSync(dbPath), true)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
   }
 })
