@@ -16,6 +16,7 @@ import {
   exchangeOAuthCode,
   fetchGitHubUser,
   listAppInstallations,
+  listUserAccessibleRepos,
   postAppComment,
   renderManifestCallbackHtml,
   renderManifestSetupHtml,
@@ -106,7 +107,7 @@ function isAppConfigured(config) {
 
 /** @param {ReturnType<typeof readConfig>} config */
 function isOAuthConfigured(config) {
-  return Boolean(config.clientId && config.clientSecret && config.ownerGithubIds.size > 0)
+  return Boolean(config.clientId && config.clientSecret)
 }
 
 /**
@@ -120,16 +121,48 @@ function extractBearer(authHeader) {
 }
 
 /**
- * Verifies either the static operator `RELAY_AUTH_TOKEN` or a revocable OAuth session token.
+ * Resolves the authenticated principal (operator static token OR scoped per-user OAuth session).
  * @param {string | undefined | null} authHeader
  * @param {ReturnType<typeof readConfig>} config
  * @param {RelayStore} store
  */
-function verifyApiOrSessionToken(authHeader, config, store) {
-  if (verifyBearerToken(authHeader, config.relayAuthToken)) return true
+function resolvePrincipal(authHeader, config, store) {
+  if (verifyBearerToken(authHeader, config.relayAuthToken)) {
+    return {
+      isOperator: true,
+      githubId: null,
+      githubLogin: 'operator',
+      allowedInstallations: new Set(),
+      allowedRepos: new Set(),
+    }
+  }
   const raw = extractBearer(authHeader)
-  if (!raw || !raw.startsWith('kgr_')) return false
-  return Boolean(store.verifyAuthTokenHash(sha256Hex(raw)))
+  if (!raw || !raw.startsWith('kgr_')) return null
+  const session = store.verifyAuthTokenHash(sha256Hex(raw))
+  if (!session) return null
+  return {
+    isOperator: false,
+    githubId: session.githubId,
+    githubLogin: session.githubLogin,
+    allowedInstallations: session.allowedInstallations,
+    allowedRepos: session.allowedRepos,
+  }
+}
+
+/**
+ * Filters GitHub App installations to only the repos/installations a principal may access.
+ * @param {Array<{ installationId: number; accountLogin: string; accountType: string; repositorySelection: string; repositories: string[] }>} installations
+ * @param {ReturnType<typeof resolvePrincipal>} principal
+ */
+function filterInstallationsForPrincipal(installations, principal) {
+  if (!principal || principal.isOperator) return installations
+  return installations
+    .filter((inst) => principal.allowedInstallations.has(inst.installationId) || inst.repositories.some((r) => principal.allowedRepos.has(r.toLowerCase())))
+    .map((inst) => ({
+      ...inst,
+      repositories: inst.repositories.filter((r) => principal.allowedRepos.has(r.toLowerCase())),
+    }))
+    .filter((inst) => inst.repositories.length > 0)
 }
 
 /** @param {ReturnType<typeof readConfig>} config */
@@ -148,8 +181,8 @@ export function createRelayServer(options = {}) {
   const hub = new RelayHub(store)
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_WS_PAYLOAD_BYTES })
 
-  wss.on('connection', (ws, _req, hostId) => {
-    hub.register(ws, hostId)
+  wss.on('connection', (ws, _req, identity) => {
+    hub.register(ws, identity)
 
     ws.on('message', async (raw) => {
       let data
@@ -177,6 +210,10 @@ export function createRelayServer(options = {}) {
         const installationId = Number(data.installationId ?? 0)
         if (!repo || !Number.isFinite(num) || num <= 0 || !installationId) {
           ws.send(JSON.stringify({ type: 'reply_result', deliveryId, ok: false, error: 'Invalid reply target or installationId' }))
+          return
+        }
+        if (!identity.isOperator && !identity.allowedRepos.has(repo.toLowerCase())) {
+          ws.send(JSON.stringify({ type: 'reply_result', deliveryId, ok: false, error: 'Forbidden: repository not accessible to this session' }))
           return
         }
         if (!config.appId || !config.privateKeyPem) {
@@ -240,7 +277,7 @@ export function createRelayServer(options = {}) {
       if (url.pathname === '/v1/auth/start' && method === 'POST') {
         if (!isOAuthConfigured(config)) {
           sendJson(res, 503, {
-            error: 'GitHub OAuth login is not configured (requires GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET, and OWNER_GITHUB_IDS).',
+            error: 'GitHub OAuth login is not configured (requires GITHUB_APP_CLIENT_ID and GITHUB_APP_CLIENT_SECRET).',
           })
           return
         }
@@ -263,7 +300,7 @@ export function createRelayServer(options = {}) {
           sendHtml(
             res,
             503,
-            renderOAuthResultHtml({ ok: false, title: '未启用 OAuth 登录', detail: '请先在 Sealos 配置 GITHUB_APP_CLIENT_ID、GITHUB_APP_CLIENT_SECRET 与 OWNER_GITHUB_IDS。' }),
+            renderOAuthResultHtml({ ok: false, title: '未启用 OAuth 登录', detail: '请先在 Sealos 配置 GITHUB_APP_CLIENT_ID 与 GITHUB_APP_CLIENT_SECRET。' }),
             { 'cache-control': 'no-store' },
           )
           return
@@ -298,25 +335,14 @@ export function createRelayServer(options = {}) {
             oauthBase: config.githubOAuthBase,
           })
           const user = await fetchGitHubUser({ accessToken, apiBase: config.githubApiBase })
-          if (!config.ownerGithubIds.has(user.id)) {
-            store.completeOAuthSession({ state, status: 'denied', githubId: user.id, githubLogin: user.login })
-            sendHtml(
-              res,
-              403,
-              renderOAuthResultHtml({
-                ok: false,
-                title: '无权登录',
-                detail: `账号 @${user.login} 不在 OWNER_GITHUB_IDS 白名单内。`,
-              }),
-              { 'cache-control': 'no-store' },
-            )
-            return
-          }
+          const access = await listUserAccessibleRepos({ accessToken, apiBase: config.githubApiBase })
           const sessionToken = `kgr_${randomToken(32)}`
           store.createAuthToken({
             tokenHash: sha256Hex(sessionToken),
             githubId: user.id,
             githubLogin: user.login,
+            allowedInstallations: access.installationIds,
+            allowedRepos: access.repos,
           })
           store.completeOAuthSession({
             state,
@@ -331,7 +357,7 @@ export function createRelayServer(options = {}) {
             renderOAuthResultHtml({
               ok: true,
               title: `登录成功：@${user.login}`,
-              detail: '可以关闭此页面，返回 Kettu 控制台继续使用。',
+              detail: `已同步你有权限访问的 ${access.repos.length} 个仓库。可以关闭此页面返回 Kettu。`,
             }),
             { 'cache-control': 'no-store' },
           )
@@ -479,8 +505,11 @@ export function createRelayServer(options = {}) {
         return
       }
 
+      /** @type {ReturnType<typeof resolvePrincipal>} */
+      let principal = null
       if (url.pathname.startsWith('/v1/')) {
-        if (!verifyApiOrSessionToken(req.headers.authorization, config, store)) {
+        principal = resolvePrincipal(req.headers.authorization, config, store)
+        if (!principal) {
           sendJson(res, 401, { error: 'Unauthorized' })
           return
         }
@@ -490,11 +519,12 @@ export function createRelayServer(options = {}) {
         let installations = []
         if (config.appId && config.privateKeyPem) {
           try {
-            installations = await listAppInstallations({
+            const allInstalls = await listAppInstallations({
               appId: config.appId,
               privateKeyPem: config.privateKeyPem,
               apiBase: config.githubApiBase,
             })
+            installations = filterInstallationsForPrincipal(allInstalls, principal)
           } catch {
             installations = []
           }
@@ -507,7 +537,7 @@ export function createRelayServer(options = {}) {
           setupUrl: `${origin}/setup`,
           installUrl: buildInstallUrl(config),
           installations,
-          ...hub.getState(),
+          ...hub.getState(principal ?? undefined),
         })
         return
       }
@@ -517,12 +547,12 @@ export function createRelayServer(options = {}) {
           sendJson(res, 200, { installations: [], appConfigured: false })
           return
         }
-        const installations = await listAppInstallations({
+        const allInstalls = await listAppInstallations({
           appId: config.appId,
           privateKeyPem: config.privateKeyPem,
           apiBase: config.githubApiBase,
         })
-        sendJson(res, 200, { installations, appConfigured: true })
+        sendJson(res, 200, { installations: filterInstallationsForPrincipal(allInstalls, principal), appConfigured: true })
         return
       }
 
@@ -538,6 +568,10 @@ export function createRelayServer(options = {}) {
         const installationId = Number(body.installationId ?? 0)
         if (!repo || !Number.isFinite(num) || num <= 0 || !installationId) {
           sendJson(res, 400, { ok: false, error: 'Provide valid repo, number and installationId' })
+          return
+        }
+        if (principal && !principal.isOperator && !principal.allowedRepos.has(repo.toLowerCase())) {
+          sendJson(res, 403, { ok: false, error: 'Forbidden: repository not accessible to this session' })
           return
         }
         if (body.dryRun !== false) {
@@ -573,14 +607,15 @@ export function createRelayServer(options = {}) {
       socket.destroy()
       return
     }
-    if (!verifyApiOrSessionToken(req.headers.authorization, config, store)) {
+    const principal = resolvePrincipal(req.headers.authorization, config, store)
+    if (!principal) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
       socket.destroy()
       return
     }
     const hostId = url.searchParams.get('hostId') || 'kettu-host'
     wss.handleUpgrade(req, socket, head, (ws) => {
-      wss.emit('connection', ws, req, hostId)
+      wss.emit('connection', ws, req, { ...principal, hostId })
     })
   })
 

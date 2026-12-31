@@ -5,5 +5,5 @@ Orca-style GitHub App relay: **zero manual URL or Token entry**. Click **Sign in
 ## Data flow disclosure
 
 - Connects **only** to `https://stgxuaxuewyn.sealosbja.site` (`network:stgxuaxuewyn.sealosbja.site` — normal permission, downgraded from `network.custom`).
-- **Zero secrets are committed in this repository.** The server validates GitHub OAuth users against `OWNER_GITHUB_IDS` and issues a revocable opaque session token (`kgr_*`) stored only as a SHA-256 hash server-side and in local Kettu `storage` client-side.
+- **Zero secrets are committed in this repository.** Any GitHub user may sign in; the server isolates `/v1/state`, WebSocket deliveries, and replies strictly to repositories returned by GitHub's `/user/installations` for that user. Revocable `kgr_*` session tokens are stored only as SHA-256 hashes server-side and in local Kettu `storage`.
 - Never calls `api.github.com` directly, never reads local files, never runs shell commands, and never relays data through Kettu Cloud.

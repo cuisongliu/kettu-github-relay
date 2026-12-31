@@ -59,10 +59,23 @@ export class RelayStore {
         token_hash TEXT PRIMARY KEY,
         github_id TEXT NOT NULL,
         github_login TEXT NOT NULL,
+        allowed_installations_json TEXT NOT NULL DEFAULT '[]',
+        allowed_repos_json TEXT NOT NULL DEFAULT '[]',
         created_at INTEGER NOT NULL,
         expires_at INTEGER NOT NULL
       );
     `)
+    // Best-effort schema migration for existing SQLite databases created before multi-tenant scoping.
+    for (const ddl of [
+      "ALTER TABLE auth_tokens ADD COLUMN allowed_installations_json TEXT NOT NULL DEFAULT '[]'",
+      "ALTER TABLE auth_tokens ADD COLUMN allowed_repos_json TEXT NOT NULL DEFAULT '[]'",
+    ]) {
+      try {
+        this.db.exec(ddl)
+      } catch {
+        // Column already exists.
+      }
+    }
     this.stmtCheckSeen = this.db.prepare('SELECT 1 AS found FROM seen_deliveries WHERE delivery_id = ?')
     this.stmtMarkSeen = this.db.prepare('INSERT INTO seen_deliveries (delivery_id, seen_at) VALUES (?, ?)')
     this.stmtInsertPending = this.db.prepare(
@@ -206,28 +219,51 @@ export class RelayStore {
     this.db.prepare('UPDATE oauth_sessions SET pickup_token = NULL WHERE state = ?').run(state)
   }
 
-  /** @param {{ tokenHash: string; githubId: string; githubLogin: string; ttlMs?: number }} params */
-  createAuthToken({ tokenHash, githubId, githubLogin, ttlMs = 90 * 24 * 60 * 60_000 }) {
+  /** @param {{ tokenHash: string; githubId: string; githubLogin: string; allowedInstallations?: number[]; allowedRepos?: string[]; ttlMs?: number }} params */
+  createAuthToken({ tokenHash, githubId, githubLogin, allowedInstallations = [], allowedRepos = [], ttlMs = 90 * 24 * 60 * 60_000 }) {
     const now = Date.now()
+    const cleanInstalls = [...new Set(allowedInstallations.map(Number).filter((n) => Number.isFinite(n) && n > 0))]
+    const cleanRepos = [...new Set(allowedRepos.map((r) => String(r).trim().toLowerCase()).filter(Boolean))]
     this.db
       .prepare(
-        `INSERT INTO auth_tokens (token_hash, github_id, github_login, created_at, expires_at)
-         VALUES (?, ?, ?, ?, ?)`,
+        `INSERT INTO auth_tokens (token_hash, github_id, github_login, allowed_installations_json, allowed_repos_json, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(tokenHash, githubId, githubLogin, now, now + ttlMs)
+      .run(tokenHash, githubId, githubLogin, JSON.stringify(cleanInstalls), JSON.stringify(cleanRepos), now, now + ttlMs)
   }
 
   /** @param {string} tokenHash */
   verifyAuthTokenHash(tokenHash) {
     const row = this.db
-      .prepare('SELECT token_hash, github_id, github_login, expires_at FROM auth_tokens WHERE token_hash = ?')
+      .prepare('SELECT token_hash, github_id, github_login, allowed_installations_json, allowed_repos_json, expires_at FROM auth_tokens WHERE token_hash = ?')
       .get(tokenHash)
     if (!row) return null
     if (Number(row.expires_at) < Date.now()) {
       this.db.prepare('DELETE FROM auth_tokens WHERE token_hash = ?').run(tokenHash)
       return null
     }
-    return { githubId: String(row.github_id), githubLogin: String(row.github_login) }
+    /** @type {number[]} */
+    let allowedInstallations = []
+    /** @type {string[]} */
+    let allowedRepos = []
+    try {
+      const parsedInst = JSON.parse(String(row.allowed_installations_json || '[]'))
+      if (Array.isArray(parsedInst)) allowedInstallations = parsedInst.map(Number).filter((n) => Number.isFinite(n) && n > 0)
+    } catch {
+      allowedInstallations = []
+    }
+    try {
+      const parsedRepos = JSON.parse(String(row.allowed_repos_json || '[]'))
+      if (Array.isArray(parsedRepos)) allowedRepos = parsedRepos.map((r) => String(r).toLowerCase()).filter(Boolean)
+    } catch {
+      allowedRepos = []
+    }
+    return {
+      githubId: String(row.github_id),
+      githubLogin: String(row.github_login),
+      allowedInstallations: new Set(allowedInstallations),
+      allowedRepos: new Set(allowedRepos),
+    }
   }
 
   /** @param {string} tokenHash */
@@ -248,9 +284,15 @@ export class RelayHub {
     this.clients = new Map()
   }
 
-  /** @param {import('ws').WebSocket} ws @param {string} hostId */
-  register(ws, hostId) {
-    this.clients.set(ws, { hostId: String(hostId || 'kettu-host').slice(0, 128), bots: [] })
+  /** @param {import('ws').WebSocket} ws @param {{ hostId: string; isOperator?: boolean; githubId?: string | null; allowedRepos?: Set<string> }} identity */
+  register(ws, identity) {
+    this.clients.set(ws, {
+      hostId: String(identity.hostId || 'kettu-host').slice(0, 128),
+      isOperator: Boolean(identity.isOperator),
+      githubId: identity.githubId ?? null,
+      allowedRepos: identity.allowedRepos ?? new Set(),
+      bots: [],
+    })
   }
 
   /** @param {import('ws').WebSocket} ws */
@@ -267,18 +309,35 @@ export class RelayHub {
         ? data.hostId.trim().slice(0, 128)
         : existing.hostId
     const rawBots = Array.isArray(data.bots) ? data.bots : []
-    const bots = rawBots.slice(0, 32).map((b) => ({
-      botId: String(b?.botId ?? '').slice(0, 128),
-      handle: String(b?.handle ?? '').slice(0, 64),
-      name: String(b?.name ?? '').slice(0, 120),
-      repos: Array.isArray(b?.repos)
+    const bots = rawBots.slice(0, 32).map((b) => {
+      const requested = Array.isArray(b?.repos)
         ? b.repos.map((r) => normalizeRepo(String(r ?? ''))).filter(Boolean)
-        : [],
-      events: normalizeEvents(b?.events),
-    }))
-    const clientState = { hostId, bots }
+        : []
+      // For non-operator OAuth clients, strictly clamp bot subscriptions to server-verified repos.
+      const repos = existing.isOperator
+        ? requested
+        : requested.length > 0
+          ? requested.filter((r) => existing.allowedRepos.has(r.toLowerCase()))
+          : [...existing.allowedRepos]
+      return {
+        botId: String(b?.botId ?? '').slice(0, 128),
+        handle: String(b?.handle ?? '').slice(0, 64),
+        name: String(b?.name ?? '').slice(0, 120),
+        repos,
+        events: normalizeEvents(b?.events),
+      }
+    })
+    const clientState = { ...existing, hostId, bots }
     this.clients.set(ws, clientState)
     this.flushQueuedForSocket(ws, clientState)
+  }
+
+  /** @param {any} state @param {any} envelope */
+  canClientReceive(state, envelope) {
+    if (!state.isOperator && !state.allowedRepos.has(String(envelope.repo || '').toLowerCase())) {
+      return false
+    }
+    return state.bots.some((bot) => botMatchesDelivery(bot, envelope))
   }
 
   /** @param {any} envelope */
@@ -293,7 +352,7 @@ export class RelayHub {
     let delivered = 0
     for (const [ws, state] of this.clients.entries()) {
       if (ws.readyState !== 1) continue
-      if (!state.bots.some((bot) => botMatchesDelivery(bot, envelope))) continue
+      if (!this.canClientReceive(state, envelope)) continue
       try {
         ws.send(payloadJson)
         delivered++
@@ -311,13 +370,13 @@ export class RelayHub {
     return { status: 'queued', matchedHosts: 0 }
   }
 
-  /** @param {import('ws').WebSocket} ws @param {{ hostId: string; bots: Array<{ repos: string[]; events: string[] }> }} state */
+  /** @param {import('ws').WebSocket} ws @param {any} state */
   flushQueuedForSocket(ws, state) {
     if (ws.readyState !== 1) return
     for (const row of this.store.listPending()) {
       try {
         const envelope = JSON.parse(String(row.payload_json))
-        if (!state.bots.some((bot) => botMatchesDelivery(bot, envelope))) continue
+        if (!this.canClientReceive(state, envelope)) continue
         ws.send(String(row.payload_json))
         this.store.bumpAttempt(String(row.delivery_id), Number(row.attempts) + 1)
         this.store.recordRecent(envelope, 'delivered')
@@ -327,11 +386,25 @@ export class RelayHub {
     }
   }
 
-  getState() {
-    const onlineHostIds = [...new Set([...this.clients.values()].map((c) => c.hostId))]
+  /** @param {{ isOperator: boolean; githubId?: string | null; allowedRepos?: Set<string> }} [principal] */
+  getState(principal) {
+    const isOp = !principal || principal.isOperator
+    const allowedRepos = principal?.allowedRepos ?? new Set()
+    const onlineHostIds = [
+      ...new Set(
+        [...this.clients.values()]
+          .filter((c) => isOp || (principal?.githubId && c.githubId === principal.githubId))
+          .map((c) => c.hostId),
+      ),
+    ]
+    const summary = this.store.getSummary()
+    if (isOp) {
+      return { onlineHostIds, ...summary }
+    }
     return {
       onlineHostIds,
-      ...this.store.getSummary(),
+      pendingDeliveries: summary.recentEvents.filter((e) => e.status === 'queued' && allowedRepos.has(e.repo.toLowerCase())).length,
+      recentEvents: summary.recentEvents.filter((e) => allowedRepos.has(e.repo.toLowerCase())),
     }
   }
 }

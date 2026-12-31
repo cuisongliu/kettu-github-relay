@@ -927,8 +927,8 @@ kettu.on('view.data', async (request) => {
       icon: /** @type {'alert'} */ ('alert'),
       fields: [{ label: isZh ? '中转服务' : 'Relay', value: RELAY_URL, mono: true }],
       body: isZh
-        ? '请在 Sealos 环境变量补充 `GITHUB_APP_CLIENT_ID`、`GITHUB_APP_CLIENT_SECRET` 与 `OWNER_GITHUB_IDS` 后重启。'
-        : 'Set `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`, and `OWNER_GITHUB_IDS` on the relay server and restart.',
+        ? '请在 Sealos 环境变量补充 `GITHUB_APP_CLIENT_ID` 与 `GITHUB_APP_CLIENT_SECRET` 后重启。'
+        : 'Set `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET` on the relay server and restart.',
       actions: [{ id: 'refresh', label: isZh ? '刷新状态' : 'Refresh', icon: 'reload', primary: true }],
     }
   }

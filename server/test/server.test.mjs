@@ -260,16 +260,26 @@ test('/setup and /setup/callback enforce auth (Basic/Bearer) and fail closed wit
   }
 })
 
-test('GitHub OAuth login enforces OWNER_GITHUB_IDS, one-time token pickup, WS auth, and revocation', async () => {
+test('GitHub OAuth login enforces multi-tenant repo isolation, WS spoofing defense, one-time pickup, and revocation', async () => {
   const http = await import('node:http')
-  let nextUser = { id: 999, login: 'intruder' }
+  let nextUser = { id: 999, login: 'stranger', token: 'gho_stranger' }
   const mockGh = http.createServer((req, res) => {
     if (req.url === '/login/oauth/access_token' && req.method === 'POST') {
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ access_token: 'gho_mock' }))
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ access_token: nextUser.token }))
       return
     }
     if (req.url === '/user') {
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(nextUser))
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ id: nextUser.id, login: nextUser.login }))
+      return
+    }
+    if (req.url?.startsWith('/user/installations') && !req.url.includes('/repositories')) {
+      const auth = req.headers.authorization
+      const installs = auth === 'Bearer gho_owner' ? [{ id: 199869985 }] : []
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ installations: installs }))
+      return
+    }
+    if (req.url?.includes('/user/installations/199869985/repositories')) {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ repositories: [{ full_name: 'sealos-apps/manta' }] }))
       return
     }
     res.writeHead(404).end()
@@ -289,27 +299,32 @@ test('GitHub OAuth login enforces OWNER_GITHUB_IDS, one-time token pickup, WS au
     await appUnconfigured.close()
   }
 
+  const kp = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const pkcs1 = kp.privateKey.export({ type: 'pkcs1', format: 'pem' })
   const app = createRelayServer({
     dbPath: ':memory:',
     env: {
       RELAY_AUTH_TOKEN: 'operator_tok',
+      GITHUB_APP_ID: '12345',
+      GITHUB_APP_PRIVATE_KEY: pkcs1,
       GITHUB_APP_CLIENT_ID: 'Iv1.test',
       GITHUB_APP_CLIENT_SECRET: 'sec_test',
-      OWNER_GITHUB_IDS: '4150905',
+      GITHUB_WEBHOOK_SECRET: 'whsec_mt',
       GITHUB_API_BASE: ghBase,
       GITHUB_OAUTH_BASE: ghBase,
     },
   })
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve))
-  const base = `http://127.0.0.1:${app.server.address().port}`
+  const port = app.server.address().port
+  const base = `http://127.0.0.1:${port}`
   try {
     const h = await (await fetch(`${base}/health`)).json()
     assert.equal(h.oauthConfigured, true)
 
-    // 1. Intruder is denied (403)
+    // 1. Stranger signs in cleanly but gets 0 accessible repos
     const s1 = await (await fetch(`${base}/v1/auth/start`, { method: 'POST' })).json()
     const cb1 = await fetch(`${base}/auth/callback?code=c1&state=${encodeURIComponent(s1.state)}`)
-    assert.equal(cb1.status, 403)
+    assert.equal(cb1.status, 200)
     const p1 = await (
       await fetch(`${base}/v1/auth/poll`, {
         method: 'POST',
@@ -317,10 +332,19 @@ test('GitHub OAuth login enforces OWNER_GITHUB_IDS, one-time token pickup, WS au
         body: JSON.stringify({ state: s1.state, sessionCode: s1.sessionCode }),
       })
     ).json()
-    assert.equal(p1.status, 'denied')
+    assert.equal(p1.status, 'ok')
+    const strangerTok = p1.token
 
-    // 2. Owner succeeds, wrong sessionCode rejected (401), token picked up once
-    nextUser = { id: 4150905, login: 'cuisongliu' }
+    // Stranger cannot call /v1/test-reply for sealos-apps/manta
+    const forbiddenReply = await fetch(`${base}/v1/test-reply`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${strangerTok}` },
+      body: JSON.stringify({ repo: 'sealos-apps/manta', number: 1, installationId: 199869985, dryRun: true }),
+    })
+    assert.equal(forbiddenReply.status, 403)
+
+    // 2. Owner signs in with access to sealos-apps/manta
+    nextUser = { id: 4150905, login: 'cuisongliu', token: 'gho_owner' }
     const s2 = await (await fetch(`${base}/v1/auth/start`, { method: 'POST' })).json()
     const cb2 = await fetch(`${base}/auth/callback?code=c2&state=${encodeURIComponent(s2.state)}`)
     assert.equal(cb2.status, 200)
@@ -340,10 +364,9 @@ test('GitHub OAuth login enforces OWNER_GITHUB_IDS, one-time token pickup, WS au
       })
     ).json()
     assert.equal(okPoll.status, 'ok')
-    assert.ok(okPoll.token.startsWith('kgr_'))
-    assert.equal(okPoll.login, 'cuisongliu')
+    const ownerTok = okPoll.token
 
-    // Second pickup must not replay the plaintext token
+    // Replay pickup blocked
     const replayPoll = await (
       await fetch(`${base}/v1/auth/poll`, {
         method: 'POST',
@@ -353,13 +376,76 @@ test('GitHub OAuth login enforces OWNER_GITHUB_IDS, one-time token pickup, WS au
     ).json()
     assert.equal(replayPoll.status, 'expired')
 
-    // 3. Session token authorizes /v1/state
-    const stRes = await fetch(`${base}/v1/state`, { headers: { authorization: `Bearer ${okPoll.token}` } })
-    assert.equal(stRes.status, 200)
+    // 3. Connect BOTH stranger (spoofing sealos-apps/manta!) and owner WS clients
+    const strangerReceived = []
+    const ownerReceived = []
+    const wsStranger = new WebSocket(`ws://127.0.0.1:${port}/v1/host?hostId=stranger-pc`, {
+      headers: { authorization: `Bearer ${strangerTok}` },
+    })
+    const wsOwner = new WebSocket(`ws://127.0.0.1:${port}/v1/host?hostId=owner-pc`, {
+      headers: { authorization: `Bearer ${ownerTok}` },
+    })
+    await Promise.all([
+      new Promise((r) => wsStranger.once('open', r)),
+      new Promise((r) => wsOwner.once('open', r)),
+    ])
+    wsStranger.on('message', (d) => strangerReceived.push(JSON.parse(d.toString('utf8'))))
+    wsOwner.on('message', (d) => ownerReceived.push(JSON.parse(d.toString('utf8'))))
+    wsStranger.send(JSON.stringify({ type: 'hello', hostId: 'stranger-pc', bots: [{ botId: 'x', handle: 'x', name: 'X', repos: ['sealos-apps/manta'], events: ['issues'] }] }))
+    wsOwner.send(JSON.stringify({ type: 'hello', hostId: 'owner-pc', bots: [{ botId: 'b', handle: 'bug', name: 'Bug', repos: ['sealos-apps/manta'], events: ['issues'] }] }))
+    await new Promise((r) => setTimeout(r, 40))
+
+    // Dispatch a private webhook for sealos-apps/manta
+    const whBody = JSON.stringify({
+      action: 'opened',
+      installation: { id: 199869985 },
+      repository: { full_name: 'sealos-apps/manta' },
+      issue: { number: 42, title: 'Secret issue', state: 'open', body: 'confidential', user: { id: 4150905, login: 'cuisongliu', type: 'User' } },
+    })
+    const whRes = await fetch(`${base}/webhook`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-github-event': 'issues',
+        'x-github-delivery': 'deliv-mt-1',
+        'x-hub-signature-256': signWebhook(whBody, 'whsec_mt'),
+      },
+      body: whBody,
+    })
+    assert.equal(whRes.status, 202)
+    await new Promise((r) => setTimeout(r, 60))
+
+    assert.equal(strangerReceived.filter((m) => m.type === 'delivery').length, 0)
+    assert.equal(ownerReceived.filter((m) => m.type === 'delivery').length, 1)
+
+    // Stranger attempting WS reply on sealos-apps/manta must be rejected
+    wsStranger.send(JSON.stringify({ type: 'reply', deliveryId: 'd1', repo: 'sealos-apps/manta', number: 42, installationId: 199869985, body: 'hijack' }))
+    await new Promise((r) => setTimeout(r, 40))
+    const replyErr = strangerReceived.find((m) => m.type === 'reply_result')
+    assert.equal(replyErr?.ok, false)
+    assert.match(replyErr?.error ?? '', /Forbidden/i)
+
+    // Stranger's /v1/state must not leak sealos-apps/manta event or owner's hostId
+    const strangerState = await (await fetch(`${base}/v1/state`, { headers: { authorization: `Bearer ${strangerTok}` } })).json()
+    assert.equal(strangerState.recentEvents.length, 0)
+    assert.ok(!strangerState.onlineHostIds.includes('owner-pc'))
+
+    // Owner sees their own event and passes dryRun test-reply
+    const ownerState = await (await fetch(`${base}/v1/state`, { headers: { authorization: `Bearer ${ownerTok}` } })).json()
+    assert.equal(ownerState.recentEvents.length, 1)
+    const okReply = await fetch(`${base}/v1/test-reply`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${ownerTok}` },
+      body: JSON.stringify({ repo: 'sealos-apps/manta', number: 42, installationId: 199869985, dryRun: true }),
+    })
+    assert.equal(okReply.status, 200)
+
+    wsStranger.close()
+    wsOwner.close()
 
     // 4. Logout immediately revokes token
-    await fetch(`${base}/v1/auth/logout`, { method: 'POST', headers: { authorization: `Bearer ${okPoll.token}` } })
-    const afterLogout = await fetch(`${base}/v1/state`, { headers: { authorization: `Bearer ${okPoll.token}` } })
+    await fetch(`${base}/v1/auth/logout`, { method: 'POST', headers: { authorization: `Bearer ${ownerTok}` } })
+    const afterLogout = await fetch(`${base}/v1/state`, { headers: { authorization: `Bearer ${ownerTok}` } })
     assert.equal(afterLogout.status, 401)
   } finally {
     await app.close()

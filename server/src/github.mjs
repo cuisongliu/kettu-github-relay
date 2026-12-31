@@ -359,6 +359,61 @@ export async function fetchGitHubUser({ accessToken, apiBase }) {
   return { id: String(data.id), login: String(data.login) }
 }
 
+/**
+ * Lists the GitHub App installations and repositories accessible to a specific user's OAuth token.
+ * Enforces true multi-tenant isolation so users only receive events for repos they can access.
+ * @param {{ accessToken: string; apiBase?: string }} params
+ */
+export async function listUserAccessibleRepos({ accessToken, apiBase }) {
+  const base = normalizeApiBase(apiBase)
+  const instRes = await fetch(`${base}/user/installations?per_page=100`, {
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      accept: 'application/vnd.github+json',
+      'x-github-api-version': API_VERSION,
+      'user-agent': USER_AGENT,
+    },
+  })
+  if (!instRes.ok) {
+    return { installationIds: [], repos: [] }
+  }
+  const instData = await instRes.json()
+  const installations = Array.isArray(instData.installations) ? instData.installations : []
+  /** @type {number[]} */
+  const installationIds = []
+  /** @type {string[]} */
+  const repos = []
+
+  for (const inst of installations) {
+    const id = Number(inst?.id ?? 0)
+    if (!Number.isFinite(id) || id <= 0) continue
+    installationIds.push(id)
+    try {
+      const reposRes = await fetch(`${base}/user/installations/${id}/repositories?per_page=100`, {
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          accept: 'application/vnd.github+json',
+          'x-github-api-version': API_VERSION,
+          'user-agent': USER_AGENT,
+        },
+      })
+      if (!reposRes.ok) continue
+      const reposData = await reposRes.json()
+      for (const r of reposData.repositories ?? []) {
+        if (typeof r?.full_name === 'string' && r.full_name.trim()) {
+          repos.push(r.full_name.trim().toLowerCase())
+        }
+      }
+    } catch {
+      // Skip inaccessible installation repositories.
+    }
+  }
+  return {
+    installationIds: [...new Set(installationIds)],
+    repos: [...new Set(repos)],
+  }
+}
+
 /** @param {{ ok: boolean; title: string; detail: string }} params */
 export function renderOAuthResultHtml({ ok, title, detail }) {
   const accent = ok ? '#16a34a' : '#dc2626'
