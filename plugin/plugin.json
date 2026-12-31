@@ -2,13 +2,13 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "github-relay-bot",
   "displayName": "GitHub Relay Bot",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "GitHub webhooks via your own Sealos / Docker relay.",
   "author": { "name": "cuisongliu" },
   "homepage": "https://github.com/cuisongliu/kettu-github-relay",
   "repository": "https://github.com/cuisongliu/kettu-github-relay",
   "license": "MIT",
-  "keywords": ["github", "bot", "webhook", "sealos", "docker", "channel", "relay", "issues", "pull-requests"],
+  "keywords": ["github", "bot", "webhook", "sealos", "docker", "channel", "relay", "shared-app"],
   "extensions": {
     "sh.kettu": {
       "format": 1,
@@ -16,8 +16,8 @@
       "kettu": ">=0.1.98 || 0.0.0",
       "title": { "en": "GitHub Relay Bot", "zh-CN": "GitHub 自建中转 Bot" },
       "description": {
-        "en": "Real-time GitHub App webhook relay via your own Sealos / Docker server.",
-        "zh-CN": "通过自建 Sealos / Docker 中转实时监听 GitHub 事件并回帖。"
+        "en": "Configure once, share across all Bots, pick repos on GitHub.",
+        "zh-CN": "全局配一次所有 Bot 共享，像 Orca 一样在 GitHub 安装选仓。"
       },
       "script": "./sh.kettu/main.js",
       "api": 1,
@@ -28,21 +28,30 @@
       ],
       "settings": [
         {
-          "key": "defaultRelayUrl",
+          "key": "relayUrl",
           "type": "url",
-          "title": { "en": "Relay Server URL (optional)", "zh-CN": "中转服务地址（可选）" },
+          "title": { "en": "Relay Server URL", "zh-CN": "中转服务地址（只填一次）" },
           "description": {
-            "en": "Your self-hosted Sealos / Docker relay origin (for example https://relay.example.sealos.run) used by the setup & status console.",
-            "zh-CN": "你的自建 Sealos / Docker 中转地址（例如 https://relay.example.sealos.run），用于插件配置向导与状态面板。"
+            "en": "Your Sealos / Docker relay origin, e.g. https://relay.example.sealos.run.",
+            "zh-CN": "自建 Sealos / Docker 中转根地址，所有 Bot 共享。"
           }
         },
         {
-          "key": "defaultRelayToken",
+          "key": "relayToken",
           "type": "secret",
-          "title": { "en": "Relay auth token (optional)", "zh-CN": "中转鉴权 Token（可选）" },
+          "title": { "en": "Relay auth token", "zh-CN": "中转鉴权 Token（只填一次）" },
           "description": {
-            "en": "Matches RELAY_AUTH_TOKEN stored on your relay server. Kept in this computer's keychain and sent only to your relay URL.",
-            "zh-CN": "与中转服务 RELAY_AUTH_TOKEN 一致。仅存于本机钥匙串，仅发送至你填写的中转地址。"
+            "en": "Matches RELAY_AUTH_TOKEN on your relay server. Stored in keychain.",
+            "zh-CN": "与服务端 RELAY_AUTH_TOKEN 一致，仅存本机钥匙串。"
+          }
+        },
+        {
+          "key": "events",
+          "type": "string",
+          "title": { "en": "Events (optional)", "zh-CN": "监听事件（可选）" },
+          "description": {
+            "en": "Comma-separated events. Leave empty for all defaults.",
+            "zh-CN": "逗号分隔，留空默认监听 Issue / PR / Review / CI。"
           }
         }
       ],
@@ -50,10 +59,10 @@
         {
           "id": "github",
           "shortLabel": "GH",
-          "title": { "en": "GitHub (Relay)", "zh-CN": "GitHub（自建中转）" },
+          "title": { "en": "GitHub", "zh-CN": "GitHub" },
           "description": {
-            "en": "Real-time webhooks pushed from your self-hosted Sealos / Docker relay + GitHub App.",
-            "zh-CN": "由你自建的 Sealos / Docker 中转 + GitHub App 实时推送 GitHub Webhook 事件。"
+            "en": "Shared GitHub App relay. Choose repos when installing the App on GitHub.",
+            "zh-CN": "共享 GitHub App 中转，安装 App 时直接选择仓库。"
           },
           "howToAsk": "@{{handle}} <task>",
           "capabilities": {
@@ -61,6 +70,7 @@
             "group": true,
             "pairing": false,
             "scopes": true,
+            "sharedApp": true,
             "replyModes": ["summary", "full"]
           },
           "roles": [
@@ -68,8 +78,8 @@
               "id": "maintainer",
               "title": { "en": "Maintainers", "zh-CN": "维护者" },
               "description": {
-                "en": "Repository owner, organization members, and invited collaborators.",
-                "zh-CN": "仓库所有者、所在组织成员和受邀协作者。"
+                "en": "Repository owner, organization members, and collaborators.",
+                "zh-CN": "仓库所有者、组织成员和受邀协作者。"
               },
               "default": "ask"
             },
@@ -77,61 +87,13 @@
               "id": "other",
               "title": { "en": "Everyone else", "zh-CN": "其他人" },
               "description": {
-                "en": "Anyone can write in a public repository, so they can ask at most.",
-                "zh-CN": "公开仓库中任何人均可发言，因此最多只能提问。"
+                "en": "Anyone can write in public repos, so they can ask at most.",
+                "zh-CN": "公开仓库中任何人均可发言，最多只能提问。"
               },
               "default": "ignore",
               "choices": ["ignore", "ask"]
             }
-          ],
-          "connection": {
-            "noun": { "en": "GitHub relay", "zh-CN": "GitHub 中转连接" },
-            "help": {
-              "en": "Enter your Sealos / Docker relay URL and RELAY_AUTH_TOKEN. Optionally limit repositories or event types.",
-              "zh-CN": "填写你的 Sealos / Docker 中转地址与 RELAY_AUTH_TOKEN；可按需筛选监听仓库与事件类型。"
-            },
-            "ownerIdentity": "connection",
-            "fields": [
-              {
-                "key": "relayUrl",
-                "type": "url",
-                "required": true,
-                "title": { "en": "Relay Server URL", "zh-CN": "中转服务地址" },
-                "description": {
-                  "en": "Origin of your self-hosted relay server, e.g. https://relay.example.sealos.run.",
-                  "zh-CN": "自建中转服务根地址，例如 https://relay.example.sealos.run。"
-                }
-              },
-              {
-                "key": "relayToken",
-                "type": "secret",
-                "required": true,
-                "title": { "en": "Relay auth token", "zh-CN": "中转鉴权 Token" },
-                "description": {
-                  "en": "Matches RELAY_AUTH_TOKEN on your relay server (stored in this computer's keychain).",
-                  "zh-CN": "与中转服务侧 RELAY_AUTH_TOKEN 一致（仅存本机钥匙串）。"
-                }
-              },
-              {
-                "key": "repos",
-                "type": "string",
-                "title": { "en": "Repositories (optional)", "zh-CN": "监听仓库（可选）" },
-                "description": {
-                  "en": "Comma-separated owner/repo filter. Leave empty to listen to all repos where your GitHub App is installed.",
-                  "zh-CN": "逗号分隔的 owner/repo 列表。留空表示监听 GitHub App 已安装的全部仓库。"
-                }
-              },
-              {
-                "key": "events",
-                "type": "string",
-                "title": { "en": "Events (optional)", "zh-CN": "订阅事件（可选）" },
-                "description": {
-                  "en": "Comma-separated GitHub event names. Default: issues,issue_comment,pull_request,pull_request_review,pull_request_review_comment,check_run,workflow_run.",
-                  "zh-CN": "逗号分隔的事件名。默认：issues,issue_comment,pull_request,pull_request_review,pull_request_review_comment,check_run,workflow_run。"
-                }
-              }
-            ]
-          }
+          ]
         }
       ],
       "views": [
@@ -140,8 +102,8 @@
           "kind": "custom",
           "title": { "en": "GitHub Relay Console", "zh-CN": "GitHub 中转控制台" },
           "description": {
-            "en": "Setup wizard, relay server health, installed repositories, online hosts, and recent webhook deliveries.",
-            "zh-CN": "配置向导、中转服务健康状态、已安装仓库、在线主机与最近 Webhook 投递记录。"
+            "en": "One-time setup, GitHub App repository management, and live deliveries.",
+            "zh-CN": "一次配置全局共享，管理 GitHub App 仓库与实时投递日志。"
           },
           "icon": "globe",
           "page": true,

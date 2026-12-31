@@ -1,10 +1,12 @@
 // @ts-check
 
 /**
- * GitHub Relay Bot plugin:
- * Connects Kettu Bots to a self-hosted Sealos / Docker Node.js + GitHub App relay over
- * outbound multiplexed WebSockets. Only communicates with the relay URL entered by
- * the user (`network.custom`), never with api.github.com directly or Kettu Cloud.
+ * GitHub Relay Bot plugin (sharedApp mode, Orca-style UX):
+ * - Configure `relayUrl` and `relayToken` ONCE in plugin settings.
+ * - Pick repositories directly when installing/managing your GitHub App on GitHub.
+ * - One shared outbound WebSocket serves EVERY Kettu Bot; Kettu routes messages by
+ *   `@handle` and each Bot's configured `scope` (repositories).
+ * - Only communicates with the relay server origin entered by the user (`network.custom`).
  */
 
 const CHANNEL_ID = 'github'
@@ -17,23 +19,15 @@ const DEFAULT_EVENTS = [
   'check_run',
   'workflow_run',
 ]
-const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
-const MAX_REPOS = 50
 const MAX_BODY_CHARS = 12_000
 const MAX_REPLY_CHARS = 64_000
 const MAX_KEY_TITLE_CHARS = 120
 const PING_INTERVAL_MS = 30_000
 const MIN_RETRY_MS = 2_000
 const MAX_RETRY_MS = 30_000
+const MAX_DELIVERY_META = 500
 
 /**
- * @typedef {{
- *   relayUrl: string
- *   relayToken: string
- *   repos: string[]
- *   events: string[]
- * }} RelayConfig
- *
  * @typedef {{
  *   type: 'delivery'
  *   deliveryId: string
@@ -55,40 +49,28 @@ const MAX_RETRY_MS = 30_000
  *   url: string
  *   createdAt: string
  * }} DeliveryEnvelope
- *
- * @typedef {{
- *   ref: import('../node_modules/@kettuai/plugin-api/index').BotChannelConnectionRef
- *   config: RelayConfig
- *   identity: import('../node_modules/@kettuai/plugin-api/index').BotChannelIdentity
- *   knowsRoles: boolean
- * }} HubEntry
- *
- * @typedef {{
- *   key: string
- *   relayUrl: string
- *   relayToken: string
- *   hostId: string
- *   socketId: string | null
- *   connected: boolean
- *   generation: number
- *   retryDelayMs: number
- *   pingTimer: ReturnType<typeof setTimeout> | null
- *   reconnectTimer: ReturnType<typeof setTimeout> | null
- *   entries: Map<string, HubEntry>
- * }} RelayHubClient
  */
 
-/** @type {Map<string, RelayHubClient>} */
-const hubs = new Map()
-/** @type {Map<string, string>} */
-const connectionToHubKey = new Map()
-/**
- * Tracks installationId / repo / number / commentId for recent deliveries so `botChannel.reply`
- * can route replies and `eyes` reactions back through the Worker as `<app>[bot]`.
- * @type {Map<string, { installationId: number | null; repo: string; number: number; commentId: number | null }>}
- */
+const runtime = {
+  relayUrl: '',
+  relayToken: '',
+  events: [...DEFAULT_EVENTS],
+  hostId: 'kettu-host',
+  appSlug: /** @type {string | null} */ (null),
+  socketId: /** @type {string | null} */ (null),
+  connected: false,
+  running: false,
+  knowsRoles: false,
+  generation: 0,
+  retryDelayMs: MIN_RETRY_MS,
+  pingTimer: /** @type {ReturnType<typeof setTimeout> | null} */ (null),
+  reconnectTimer: /** @type {ReturnType<typeof setTimeout> | null} */ (null),
+  /** @type {Array<{ id: string; handle: string; name: string; repos: string[]; events: string[] }>} */
+  bots: [],
+}
+
+/** @type {Map<string, { installationId: number | null; repo: string; number: number; commentId: number | null }>} */
 const deliveryMeta = new Map()
-const MAX_DELIVERY_META = 500
 
 /** @param {unknown} err */
 function errorMessage(err) {
@@ -124,12 +106,12 @@ function splitList(raw) {
 }
 
 /**
- * Normalizes a Worker URL to its origin (`https://host[:port]`).
+ * Pure-regex URL origin parser (Kettu's sandbox has no global `URL` constructor).
  * @param {string} raw
  */
 function normalizeRelayUrl(raw) {
   const trimmed = String(raw ?? '').trim().replace(/\/+$/, '')
-  if (!trimmed) throw new Error('Enter your relay server URL (e.g. https://relay.example.sealos.run).')
+  if (!trimmed) throw new Error('Enter your relay server URL in plugin settings.')
   const match = /^(https?):\/\/([A-Za-z0-9.-]+(?::\d{1,5})?|\[[0-9a-fA-F:]+\](?::\d{1,5})?)(?:[/?#].*)?$/i.exec(trimmed)
   if (!match) {
     throw new Error(`Invalid relay URL "${clip(trimmed, 80)}". Use https://host or http://host.`)
@@ -146,63 +128,39 @@ function normalizeRelayUrl(raw) {
   return `${protocol}://${host}`
 }
 
-/**
- * @param {Record<string, string>} creds
- * @returns {RelayConfig}
- */
-function parseConfig(creds) {
-  const relayUrl = normalizeRelayUrl(creds.relayUrl ?? creds.workerUrl ?? '')
-  const relayToken = String(creds.relayToken ?? '').trim().replace(/^Bearer\s+/i, '')
-  if (!relayToken) {
-    throw new Error('Enter RELAY_AUTH_TOKEN matching your relay server environment variable.')
+/** Reads global shared settings once (never requires re-entry per Bot). */
+async function readSharedSettings() {
+  let rawUrl = ''
+  let rawToken = ''
+  let rawEvents = ''
+  try {
+    rawUrl = String((await kettu.call('settings.get', 'relayUrl')) ?? '').trim()
+  } catch {
+    rawUrl = ''
   }
-
-  /** @type {string[]} */
-  const repos = []
-  /** @type {Set<string>} */
-  const seen = new Set()
-  for (const raw of splitList(String(creds.repos ?? ''))) {
-    const cleaned = raw
-      .replace(/^https?:\/\/github\.com\//i, '')
-      .replace(/\.git$/i, '')
-      .replace(/\/+$/, '')
-    if (!REPO_PATTERN.test(cleaned)) {
-      throw new Error(`Invalid repository "${clip(raw, 60)}". Use owner/repo format.`)
-    }
-    const lower = cleaned.toLowerCase()
-    if (!seen.has(lower)) {
-      seen.add(lower)
-      repos.push(cleaned)
-    }
+  try {
+    rawToken = String((await kettu.call('settings.secret', 'relayToken')) ?? '').trim()
+  } catch {
+    rawToken = ''
   }
-  if (repos.length > MAX_REPOS) {
-    throw new Error(`At most ${MAX_REPOS} repositories per connection are supported.`)
+  try {
+    rawEvents = String((await kettu.call('settings.get', 'events')) ?? '').trim()
+  } catch {
+    rawEvents = ''
   }
-
-  const rawEvents = splitList(String(creds.events ?? ''))
-  const events =
-    rawEvents.length > 0
-      ? [...new Set(rawEvents.map((e) => e.toLowerCase()).filter((e) => /^[a-z0-9_]+$/.test(e)))]
-      : [...DEFAULT_EVENTS]
-
-  return { relayUrl, relayToken, repos, events }
-}
-
-/** @param {string} relayUrl @param {string} relayToken */
-function hubKeyOf(relayUrl, relayToken) {
-  return `${relayUrl}::${relayToken.length}`
-}
-
-/** @param {string} relayUrl @param {string[]} repos @param {string | null} appSlug */
-function buildIdentity(relayUrl, repos, appSlug) {
-  const repoKey = repos.length > 0 ? [...repos].map((r) => r.toLowerCase()).sort().join(',') : '*'
-  const scopeLabel =
-    repos.length === 0 ? 'all installed repos' : repos.length === 1 ? repos[0] : `${repos[0]} +${repos.length - 1}`
-  const appLabel = appSlug ? `${appSlug}[bot]` : relayUrl.replace(/^https?:\/\//, '')
+  const parsedEvents = splitList(rawEvents)
+    .map((e) => e.toLowerCase())
+    .filter((e) => /^[a-z0-9_]+$/.test(e))
   return {
-    id: `relay:${relayUrl}:${repoKey}`,
-    label: clip(`${appLabel} (${scopeLabel})`, 120),
+    rawUrl,
+    relayToken: rawToken.replace(/^Bearer\s+/i, ''),
+    events: parsedEvents.length > 0 ? [...new Set(parsedEvents)] : [...DEFAULT_EVENTS],
   }
+}
+
+/** @param {string} rawUrl @param {string} hostId */
+function toWsUrl(rawUrl, hostId) {
+  return `${rawUrl.replace(/^http/i, 'ws')}/v1/host?hostId=${encodeURIComponent(hostId)}`
 }
 
 /** @param {string} deliveryId @param {{ installationId: number | null; repo: string; number: number; commentId: number | null }} meta */
@@ -214,29 +172,15 @@ function rememberDeliveryMeta(deliveryId, meta) {
   deliveryMeta.set(deliveryId, meta)
 }
 
-/** @param {string} rawUrl */
-function toWsUrl(rawUrl, hostId) {
-  const wsOrigin = rawUrl.replace(/^http/i, 'ws')
-  return `${wsOrigin}/v1/host?hostId=${encodeURIComponent(hostId)}`
-}
-
-/**
- * Calls `/v1/state` on the user's Worker without leaking tokens in error text.
- * @param {string} workerUrl
- * @param {string} relayToken
- */
+/** @param {string} relayUrl @param {string} relayToken */
 async function fetchRelayState(relayUrl, relayToken) {
   const res = await kettu.call('network.fetch', `${relayUrl}/v1/state`, {
     method: 'GET',
     headers: { authorization: `Bearer ${relayToken}` },
     timeoutMs: 12_000,
   })
-  if (res.status === 401) {
-    return { ok: false, errorCode: 'unauthorized', status: 401, data: null }
-  }
-  if (res.status < 200 || res.status >= 300) {
-    return { ok: false, errorCode: 'http_error', status: res.status, data: null }
-  }
+  if (res.status === 401) return { ok: false, errorCode: 'unauthorized', status: 401, data: null }
+  if (res.status < 200 || res.status >= 300) return { ok: false, errorCode: 'http_error', status: res.status, data: null }
   try {
     return { ok: true, errorCode: null, status: res.status, data: JSON.parse(res.body) }
   } catch {
@@ -245,149 +189,133 @@ async function fetchRelayState(relayUrl, relayToken) {
 }
 
 /**
- * @param {string} connectionId
  * @param {import('../node_modules/@kettuai/plugin-api/index').BotChannelConnectionState} state
  * @param {string | null} [detail]
  * @param {import('../node_modules/@kettuai/plugin-api/index').BotChannelIdentity} [identity]
  */
-async function reportStatus(connectionId, state, detail = null, identity = undefined) {
+async function reportStatus(state, detail = null, identity = undefined) {
   try {
     await kettu.call('bots.channelStatus', {
       channel: CHANNEL_ID,
-      connection: connectionId,
       state,
       detail,
       ...(identity ? { identity } : {}),
     })
   } catch (err) {
-    console.warn(`Failed to report channelStatus (${connectionId}): ${errorMessage(err)}`)
+    console.warn(`Failed to report shared channelStatus: ${errorMessage(err)}`)
   }
 }
 
-/** @param {RelayHubClient} hub @param {import('../node_modules/@kettuai/plugin-api/index').BotChannelConnectionState} state @param {string | null} detail */
-async function reportHubStatus(hub, state, detail) {
-  for (const entry of hub.entries.values()) {
-    await reportStatus(entry.ref.id, state, detail, state === 'connected' ? entry.identity : undefined)
+function clearTimers() {
+  if (runtime.pingTimer !== null) {
+    clearTimeout(runtime.pingTimer)
+    runtime.pingTimer = null
+  }
+  if (runtime.reconnectTimer !== null) {
+    clearTimeout(runtime.reconnectTimer)
+    runtime.reconnectTimer = null
   }
 }
 
-/** @param {RelayHubClient} hub */
-function clearHubTimers(hub) {
-  if (hub.pingTimer !== null) {
-    clearTimeout(hub.pingTimer)
-    hub.pingTimer = null
-  }
-  if (hub.reconnectTimer !== null) {
-    clearTimeout(hub.reconnectTimer)
-    hub.reconnectTimer = null
-  }
-}
-
-/** @param {RelayHubClient} hub */
-async function closeHubSocket(hub) {
-  const id = hub.socketId
-  hub.socketId = null
-  hub.connected = false
+async function closeSocket() {
+  const id = runtime.socketId
+  runtime.socketId = null
+  runtime.connected = false
   if (!id) return
   await kettu.call('network.ws.close', { id, code: 1000 }).catch(() => {})
 }
 
-/** @param {RelayHubClient} hub */
-async function sendHello(hub) {
-  if (!hub.socketId || !hub.connected) return
-  const bots = [...hub.entries.values()].map((entry) => ({
-    botId: entry.ref.botId,
-    handle: entry.ref.botHandle,
-    name: entry.ref.botName,
-    repos: entry.config.repos,
-    events: entry.config.events,
-  }))
+/** Fetches Bots enabled on the shared `github` channel and reports host role support. */
+async function refreshBotsList() {
+  try {
+    const answer = await kettu.call('bots.list', { channel: CHANNEL_ID })
+    runtime.knowsRoles = answer.roles === true
+    const list = Array.isArray(answer.bots) ? answer.bots : []
+    runtime.bots = list
+      .filter((b) => !b.paused)
+      .map((b) => ({
+        id: b.id,
+        handle: b.handle,
+        name: b.name,
+        repos: Array.isArray(b.scope) ? b.scope : [],
+        events: runtime.events,
+      }))
+    if (runtime.bots.length > 0 && runtime.bots[0].handle) {
+      runtime.hostId = runtime.bots[0].handle.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 64)
+    }
+  } catch {
+    runtime.knowsRoles = false
+    runtime.bots = []
+  }
+}
+
+async function sendHello() {
+  if (!runtime.socketId || !runtime.connected) return
+  await refreshBotsList()
+  const payloadBots =
+    runtime.bots.length > 0
+      ? runtime.bots.map((b) => ({
+          botId: b.id,
+          handle: b.handle,
+          name: b.name,
+          repos: b.repos,
+          events: runtime.events,
+        }))
+      : [{ botId: 'shared', handle: '', name: 'Kettu Shared', repos: [], events: runtime.events }]
+
   await kettu.call('network.ws.send', {
-    id: hub.socketId,
-    data: JSON.stringify({ type: 'hello', hostId: hub.hostId, bots }),
+    id: runtime.socketId,
+    data: JSON.stringify({ type: 'hello', hostId: runtime.hostId, bots: payloadBots }),
   })
 }
 
-/** @param {RelayHubClient} hub @param {number} gen */
-function schedulePing(hub, gen) {
-  if (hub.pingTimer !== null) clearTimeout(hub.pingTimer)
-  hub.pingTimer = setTimeout(() => {
-    hub.pingTimer = null
-    if (hub.entries.size === 0 || hub.generation !== gen || !hub.socketId || !hub.connected) return
+/** @param {number} gen */
+function schedulePing(gen) {
+  if (runtime.pingTimer !== null) clearTimeout(runtime.pingTimer)
+  runtime.pingTimer = setTimeout(() => {
+    runtime.pingTimer = null
+    if (!runtime.running || runtime.generation !== gen || !runtime.socketId || !runtime.connected) return
     void kettu
-      .call('network.ws.send', { id: hub.socketId, data: JSON.stringify({ type: 'ping' }) })
+      .call('network.ws.send', { id: runtime.socketId, data: JSON.stringify({ type: 'ping' }) })
       .catch(() => {})
-    schedulePing(hub, gen)
+    schedulePing(gen)
   }, PING_INTERVAL_MS)
 }
 
-/** @param {RelayHubClient} hub @param {number} gen @param {string} detail */
-function scheduleReconnect(hub, gen, detail) {
-  clearHubTimers(hub)
-  void reportHubStatus(hub, 'reconnecting', clip(detail, 200))
-  const delay = hub.retryDelayMs
-  hub.retryDelayMs = Math.min(MAX_RETRY_MS, hub.retryDelayMs * 2)
-  hub.reconnectTimer = setTimeout(() => {
-    hub.reconnectTimer = null
-    if (hub.entries.size === 0 || hub.generation !== gen) return
-    void connectHub(hub, gen)
+/** @param {number} gen @param {string} detail */
+function scheduleReconnect(gen, detail) {
+  clearTimers()
+  void reportStatus('reconnecting', clip(detail, 200))
+  const delay = runtime.retryDelayMs
+  runtime.retryDelayMs = Math.min(MAX_RETRY_MS, runtime.retryDelayMs * 2)
+  runtime.reconnectTimer = setTimeout(() => {
+    runtime.reconnectTimer = null
+    if (!runtime.running || runtime.generation !== gen) return
+    void connectSharedSocket(gen)
   }, delay)
 }
 
-/** @param {RelayHubClient} hub @param {number} gen */
-async function connectHub(hub, gen) {
-  if (hub.entries.size === 0 || hub.generation !== gen) return
-  await closeHubSocket(hub)
-  clearHubTimers(hub)
-  await reportHubStatus(hub, 'connecting', null)
+/** @param {number} gen */
+async function connectSharedSocket(gen) {
+  if (!runtime.running || runtime.generation !== gen) return
+  await closeSocket()
+  clearTimers()
+  await reportStatus('connecting', null)
 
   try {
-    const wsUrl = toWsUrl(hub.relayUrl, hub.hostId)
     const opened = await kettu.call('network.ws.open', {
-      url: wsUrl,
-      headers: { authorization: `Bearer ${hub.relayToken}` },
+      url: toWsUrl(runtime.relayUrl, runtime.hostId),
+      headers: { authorization: `Bearer ${runtime.relayToken}` },
     })
-    if (hub.entries.size === 0 || hub.generation !== gen) {
+    if (!runtime.running || runtime.generation !== gen) {
       await kettu.call('network.ws.close', { id: opened.id, code: 1000 }).catch(() => {})
       return
     }
-    hub.socketId = opened.id
+    runtime.socketId = opened.id
   } catch (err) {
-    if (hub.entries.size === 0 || hub.generation !== gen) return
-    scheduleReconnect(hub, gen, errorMessage(err))
+    if (!runtime.running || runtime.generation !== gen) return
+    scheduleReconnect(gen, errorMessage(err))
   }
-}
-
-/** @param {string} socketId */
-function findHubBySocket(socketId) {
-  for (const hub of hubs.values()) {
-    if (hub.socketId === socketId) return hub
-  }
-  return null
-}
-
-/** @param {RelayHubClient} hub @param {DeliveryEnvelope} delivery */
-function matchEntry(hub, delivery) {
-  const entries = [...hub.entries.values()]
-  if (entries.length === 0) return null
-  const wantRepo = delivery.repo.toLowerCase()
-  const wantEvent = delivery.event.toLowerCase()
-
-  const candidates = entries.filter((entry) => {
-    const repoOk =
-      entry.config.repos.length === 0 || entry.config.repos.some((r) => r.toLowerCase() === wantRepo)
-    const eventOk =
-      entry.config.events.length === 0 || entry.config.events.some((ev) => ev.toLowerCase() === wantEvent)
-    return repoOk && eventOk
-  })
-  if (candidates.length === 0) return null
-  if (delivery.mentionHandle) {
-    const byHandle = candidates.find(
-      (entry) => entry.ref.botHandle.toLowerCase() === delivery.mentionHandle?.toLowerCase(),
-    )
-    if (byHandle) return byHandle
-  }
-  return candidates[0]
 }
 
 /** @param {DeliveryEnvelope} delivery @param {boolean} isZh */
@@ -432,31 +360,57 @@ function formatInboundText(delivery, isZh) {
   ].join('\n')
 }
 
-/** @param {string} connectionId */
-async function stopConnection(connectionId) {
-  const key = connectionToHubKey.get(connectionId)
-  if (!key) return
-  connectionToHubKey.delete(connectionId)
-  const hub = hubs.get(key)
-  if (!hub) return
-  hub.entries.delete(connectionId)
-  if (hub.entries.size === 0) {
-    hub.generation++
-    clearHubTimers(hub)
-    await closeHubSocket(hub)
-    hubs.delete(key)
-  } else if (hub.connected) {
-    await sendHello(hub).catch(() => {})
+async function startSharedChannel() {
+  runtime.running = false
+  runtime.generation++
+  clearTimers()
+  await closeSocket()
+  await reportStatus('connecting', null)
+
+  const settings = await readSharedSettings()
+  let relayUrl = ''
+  try {
+    relayUrl = normalizeRelayUrl(settings.rawUrl)
+  } catch (err) {
+    await reportStatus('error', clip(errorMessage(err), 200))
+    return
   }
+  if (!settings.relayToken) {
+    await reportStatus('error', 'Enter RELAY_AUTH_TOKEN once in plugin settings.')
+    return
+  }
+
+  try {
+    const check = await fetchRelayState(relayUrl, settings.relayToken)
+    if (!check.ok) {
+      await reportStatus(
+        'error',
+        check.errorCode === 'unauthorized'
+          ? 'RELAY_AUTH_TOKEN rejected (HTTP 401)'
+          : `Relay server returned HTTP ${check.status}`,
+      )
+      return
+    }
+    runtime.appSlug = typeof check.data?.appSlug === 'string' && check.data.appSlug ? check.data.appSlug : null
+  } catch (err) {
+    await reportStatus('error', clip(errorMessage(err), 200))
+    return
+  }
+
+  runtime.relayUrl = relayUrl
+  runtime.relayToken = settings.relayToken
+  runtime.events = settings.events
+  runtime.running = true
+  runtime.retryDelayMs = MIN_RETRY_MS
+  await refreshBotsList()
+  await connectSharedSocket(runtime.generation)
 }
 
-/** @param {string} workerUrl @param {string} relayToken */
-async function buildConsoleSnapshot(relayUrl, relayToken) {
-  const activeConnections = [...hubs.values()].reduce((sum, hub) => sum + hub.entries.size, 0)
-  const wsConnected = [...hubs.values()].some((hub) => hub.connected)
-  const cleanUrl = relayUrl ? relayUrl.replace(/\/+$/, '') : ''
+async function buildConsoleSnapshot() {
+  const settings = await readSharedSettings()
+  const cleanUrl = settings.rawUrl ? settings.rawUrl.replace(/\/+$/, '') : ''
 
-  if (!cleanUrl || !relayToken) {
+  if (!cleanUrl || !settings.relayToken) {
     return {
       status: 'unconfigured',
       relayUrl: cleanUrl,
@@ -464,8 +418,7 @@ async function buildConsoleSnapshot(relayUrl, relayToken) {
       installUrl: null,
       appConfigured: false,
       appSlug: null,
-      activeConnections,
-      wsConnected,
+      wsConnected: runtime.connected,
       onlineHostIds: [],
       pendingDeliveries: 0,
       installations: [],
@@ -476,7 +429,7 @@ async function buildConsoleSnapshot(relayUrl, relayToken) {
   }
 
   try {
-    const res = await fetchRelayState(cleanUrl, relayToken)
+    const res = await fetchRelayState(cleanUrl, settings.relayToken)
     if (!res.ok) {
       return {
         status: res.errorCode === 'unauthorized' ? 'unauthorized' : 'error',
@@ -485,8 +438,7 @@ async function buildConsoleSnapshot(relayUrl, relayToken) {
         installUrl: null,
         appConfigured: false,
         appSlug: null,
-        activeConnections,
-        wsConnected,
+        wsConnected: runtime.connected,
         onlineHostIds: [],
         pendingDeliveries: 0,
         installations: [],
@@ -506,8 +458,7 @@ async function buildConsoleSnapshot(relayUrl, relayToken) {
       installUrl: typeof data.installUrl === 'string' ? data.installUrl : null,
       appConfigured: Boolean(data.appConfigured),
       appSlug: typeof data.appSlug === 'string' ? data.appSlug : null,
-      activeConnections,
-      wsConnected,
+      wsConnected: runtime.connected,
       onlineHostIds: Array.isArray(data.onlineHostIds) ? data.onlineHostIds : [],
       pendingDeliveries: Number(data.pendingDeliveries ?? 0),
       installations: Array.isArray(data.installations) ? data.installations : [],
@@ -523,8 +474,7 @@ async function buildConsoleSnapshot(relayUrl, relayToken) {
       installUrl: null,
       appConfigured: false,
       appSlug: null,
-      activeConnections,
-      wsConnected,
+      wsConnected: runtime.connected,
       onlineHostIds: [],
       pendingDeliveries: 0,
       installations: [],
@@ -535,61 +485,22 @@ async function buildConsoleSnapshot(relayUrl, relayToken) {
   }
 }
 
-/**
- * Whether this Kettu supports role-based filtering and bot-sender dropping. Older hosts treat
- * every delivered message as coming from the owner, so we drop bot and non-owner messages there.
- * @param {string} connectionId
- */
-async function hostKnowsRoles(connectionId) {
-  try {
-    const answer = await kettu.call('bots.list', { channel: CHANNEL_ID, connection: connectionId })
-    return answer.roles === true
-  } catch {
-    return false
-  }
-}
-
-async function readDefaultConsoleConfig() {
-  let relayUrl = ''
-  let relayToken = ''
-  try {
-    relayUrl = String((await kettu.call('settings.get', 'defaultRelayUrl')) ?? '').trim()
-  } catch {
-    relayUrl = ''
-  }
-  try {
-    relayToken = String((await kettu.call('settings.secret', 'defaultRelayToken')) ?? '').trim()
-  } catch {
-    relayToken = ''
-  }
-  // Fallback to the first active connection if global plugin settings are empty.
-  if (!relayUrl || !relayToken) {
-    const firstHub = hubs.values().next().value
-    if (firstHub) {
-      if (!relayUrl) relayUrl = firstHub.relayUrl
-      if (!relayToken) relayToken = firstHub.relayToken
-    }
-  }
-  return { relayUrl, relayToken }
-}
-
 // ============================================================================================
-// WebSocket events
+// WebSocket lifecycle
 // ============================================================================================
 
 kettu.on('network.ws.open', async ({ id }) => {
-  const hub = findHubBySocket(id)
-  if (!hub || hub.entries.size === 0) return
-  hub.connected = true
-  hub.retryDelayMs = MIN_RETRY_MS
-  await sendHello(hub).catch((err) => console.warn(`hello failed: ${errorMessage(err)}`))
-  await reportHubStatus(hub, 'connected', 'Relay WS')
-  schedulePing(hub, hub.generation)
+  if (id !== runtime.socketId || !runtime.running) return
+  runtime.connected = true
+  runtime.retryDelayMs = MIN_RETRY_MS
+  await sendHello().catch((err) => console.warn(`hello failed: ${errorMessage(err)}`))
+  const label = runtime.appSlug ? `${runtime.appSlug}[bot]` : runtime.relayUrl.replace(/^https?:\/\//, '')
+  await reportStatus('connected', 'Shared Relay WS', { id: `shared:${runtime.relayUrl}`, label })
+  schedulePing(runtime.generation)
 })
 
 kettu.on('network.ws.message', async ({ id, data }) => {
-  const hub = findHubBySocket(id)
-  if (!hub || hub.entries.size === 0) return
+  if (id !== runtime.socketId || !runtime.running) return
   /** @type {any} */
   let parsed
   try {
@@ -614,24 +525,8 @@ kettu.on('network.ws.message', async ({ id, data }) => {
     commentId: delivery.commentId,
   })
 
-  const entry = matchEntry(hub, delivery)
-  if (!entry) {
-    await kettu
-      .call('network.ws.send', {
-        id,
-        data: JSON.stringify({
-          type: 'ack',
-          deliveryId: delivery.deliveryId,
-          status: 'rejected',
-          reason: 'No matching Bot connection for this repo/event',
-        }),
-      })
-      .catch(() => {})
-    return
-  }
-
   // On older Kettu hosts without `roles: true`, drop bot messages and non-owner deliveries locally.
-  if (!entry.knowsRoles && (delivery.fromBot || delivery.authorRole !== 'owner')) {
+  if (!runtime.knowsRoles && (delivery.fromBot || delivery.authorRole !== 'owner')) {
     await kettu
       .call('network.ws.send', {
         id,
@@ -651,7 +546,6 @@ kettu.on('network.ws.message', async ({ id, data }) => {
   try {
     const result = await kettu.call('bots.inbound', {
       channel: CHANNEL_ID,
-      connection: entry.ref.id,
       dedupId: `gh-relay:${delivery.deliveryId}`,
       chatId: delivery.repo,
       chatTitle: delivery.repo,
@@ -661,6 +555,7 @@ kettu.on('network.ws.message', async ({ id, data }) => {
       senderId: delivery.authorId || delivery.authorLogin,
       senderLabel: `@${delivery.authorLogin} · ${threadKey}`,
       isDirect: false,
+      ...(delivery.mentionHandle ? { botHandle: delivery.mentionHandle } : {}),
       text: formatInboundText(delivery, isZh),
       externalUrl: delivery.url || null,
       scope: delivery.repo,
@@ -701,32 +596,33 @@ kettu.on('network.ws.message', async ({ id, data }) => {
 })
 
 kettu.on('network.ws.close', ({ id, reason }) => {
-  const hub = findHubBySocket(id)
-  if (!hub) return
-  hub.socketId = null
-  hub.connected = false
-  clearHubTimers(hub)
-  if (hub.entries.size > 0) {
-    scheduleReconnect(hub, hub.generation, reason || 'Relay socket closed')
+  if (id !== runtime.socketId) return
+  runtime.socketId = null
+  runtime.connected = false
+  clearTimers()
+  if (runtime.running) {
+    scheduleReconnect(runtime.generation, reason || 'Relay socket closed')
   }
 })
 
 kettu.on('network.ws.error', ({ id, message }) => {
-  const hub = findHubBySocket(id)
-  if (!hub) return
-  console.warn(`Relay WS error (${hub.relayUrl}): ${message}`)
+  if (id !== runtime.socketId) return
+  console.warn(`Relay WS error (${runtime.relayUrl}): ${message}`)
 })
 
 // ============================================================================================
-// Bot channel lifecycle
+// Shared Bot channel lifecycle (one connection serves all Bots)
 // ============================================================================================
 
-kettu.on('botChannel.test', async ({ channel, connection }) => {
-  if (channel !== CHANNEL_ID || !connection) return undefined
+kettu.on('botChannel.test', async ({ channel }) => {
+  if (channel !== CHANNEL_ID) return undefined
   try {
-    const creds = await kettu.call('bots.credentials', { channel: CHANNEL_ID, connection: connection.id })
-    const config = parseConfig(creds)
-    const res = await fetchRelayState(config.relayUrl, config.relayToken)
+    const settings = await readSharedSettings()
+    const relayUrl = normalizeRelayUrl(settings.rawUrl)
+    if (!settings.relayToken) {
+      return { ok: false, error: 'Enter RELAY_AUTH_TOKEN once in plugin settings.' }
+    }
+    const res = await fetchRelayState(relayUrl, settings.relayToken)
     if (!res.ok) {
       return {
         ok: false,
@@ -736,94 +632,38 @@ kettu.on('botChannel.test', async ({ channel, connection }) => {
             : `Relay server check failed (HTTP ${res.status}).`,
       }
     }
-    const appSlug = typeof res.data?.appSlug === 'string' && res.data.appSlug ? res.data.appSlug : null
-    return { ok: true, identity: buildIdentity(config.relayUrl, config.repos, appSlug) }
+    const slug = typeof res.data?.appSlug === 'string' && res.data.appSlug ? res.data.appSlug : ''
+    const reposCount = Array.isArray(res.data?.installations)
+      ? res.data.installations.reduce((n, item) => n + (Array.isArray(item.repositories) ? item.repositories.length : 0), 0)
+      : 0
+    return {
+      ok: true,
+      label: slug ? `${slug}[bot] · ${reposCount} repo(s)` : `${relayUrl.replace(/^https?:\/\//, '')} · ${reposCount} repo(s)`,
+    }
   } catch (err) {
     return { ok: false, error: errorMessage(err) }
   }
 })
 
-kettu.on('botChannel.start', async ({ channel, connection }) => {
-  if (channel !== CHANNEL_ID || !connection) return
-  await stopConnection(connection.id)
-  await reportStatus(connection.id, 'connecting', null)
-
-  /** @type {RelayConfig} */
-  let config
-  try {
-    const creds = await kettu.call('bots.credentials', { channel: CHANNEL_ID, connection: connection.id })
-    config = parseConfig(creds)
-  } catch (err) {
-    await reportStatus(connection.id, 'error', clip(errorMessage(err), 200))
-    return
-  }
-
-  let appSlug = null
-  try {
-    const check = await fetchRelayState(config.relayUrl, config.relayToken)
-    if (!check.ok) {
-      await reportStatus(
-        connection.id,
-        'error',
-        check.errorCode === 'unauthorized'
-          ? 'RELAY_AUTH_TOKEN rejected (HTTP 401)'
-          : `Relay server returned HTTP ${check.status}`,
-      )
-      return
-    }
-    appSlug = typeof check.data?.appSlug === 'string' && check.data.appSlug ? check.data.appSlug : null
-  } catch (err) {
-    await reportStatus(connection.id, 'error', clip(errorMessage(err), 200))
-    return
-  }
-
-  const key = hubKeyOf(config.relayUrl, config.relayToken)
-  let hub = hubs.get(key)
-  if (!hub) {
-    hub = {
-      key,
-      relayUrl: config.relayUrl,
-      relayToken: config.relayToken,
-      hostId: `${connection.botHandle || 'kettu-host'}`.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 64),
-      socketId: null,
-      connected: false,
-      generation: 0,
-      retryDelayMs: MIN_RETRY_MS,
-      pingTimer: null,
-      reconnectTimer: null,
-      entries: new Map(),
-    }
-    hubs.set(key, hub)
-  }
-  const identity = buildIdentity(config.relayUrl, config.repos, appSlug)
-  const knowsRoles = await hostKnowsRoles(connection.id)
-  hub.entries.set(connection.id, { ref: connection, config, identity, knowsRoles })
-  connectionToHubKey.set(connection.id, key)
-
-  if (hub.connected && hub.socketId) {
-    await sendHello(hub).catch(() => {})
-    await reportStatus(connection.id, 'connected', 'Relay WS', identity)
-  } else if (!hub.socketId && hub.reconnectTimer === null) {
-    hub.retryDelayMs = MIN_RETRY_MS
-    await connectHub(hub, ++hub.generation)
-  }
+kettu.on('botChannel.start', async ({ channel }) => {
+  if (channel !== CHANNEL_ID) return
+  await startSharedChannel()
 })
 
-kettu.on('botChannel.stop', async ({ channel, connection }) => {
-  if (channel !== CHANNEL_ID || !connection) return
-  await stopConnection(connection)
-  await reportStatus(connection, 'off', null)
+kettu.on('botChannel.stop', async ({ channel }) => {
+  if (channel !== CHANNEL_ID) return
+  runtime.running = false
+  runtime.generation++
+  clearTimers()
+  await closeSocket()
+  await reportStatus('off', null)
 })
 
 kettu.on('botChannel.reply', async (event) => {
-  if (event.channel !== CHANNEL_ID || !event.connection) return
-  // Never post Kettu internal waiting/failure notices to public GitHub threads.
+  if (event.channel !== CHANNEL_ID) return
+  // Never leak Kettu internal notices to public GitHub threads.
   if (event.payload.status === 'waiting_user' || event.payload.status === 'failed') return
-
-  const key = connectionToHubKey.get(event.connection)
-  if (!key) return
-  const hub = hubs.get(key)
-  if (!hub || !hub.socketId || !hub.connected) return
+  if (!runtime.socketId || !runtime.connected) return
 
   const meta = event.deliveryId ? deliveryMeta.get(event.deliveryId) : undefined
   const threadMatch = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)$/.exec(event.threadId ?? '')
@@ -834,7 +674,7 @@ kettu.on('botChannel.reply', async (event) => {
 
   if (event.payload.status === 'accepted') {
     await kettu.call('network.ws.send', {
-      id: hub.socketId,
+      id: runtime.socketId,
       data: JSON.stringify({
         type: 'reply',
         deliveryId: event.deliveryId ?? '',
@@ -854,7 +694,7 @@ kettu.on('botChannel.reply', async (event) => {
   if (!body) return
 
   await kettu.call('network.ws.send', {
-    id: hub.socketId,
+    id: runtime.socketId,
     data: JSON.stringify({
       type: 'reply',
       deliveryId: event.deliveryId ?? '',
@@ -867,7 +707,7 @@ kettu.on('botChannel.reply', async (event) => {
 })
 
 // ============================================================================================
-// Custom view (`status`) & detail fallback (`status-detail`)
+// Custom console (`status`) & detail fallback (`status-detail`)
 // ============================================================================================
 
 kettu.on('ui.message', async ({ view, frame, locale, message }) => {
@@ -880,8 +720,11 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
     return
   }
 
-  const { relayUrl, relayToken } = await readDefaultConsoleConfig()
-  const snapshot = await buildConsoleSnapshot(relayUrl, relayToken)
+  if (action === 'reconnect') {
+    await startSharedChannel()
+  }
+
+  const snapshot = await buildConsoleSnapshot()
   await kettu.call(
     'ui.postMessage',
     { type: 'state', locale, snapshot },
@@ -892,39 +735,47 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
 kettu.on('view.data', async (request) => {
   if (request.view !== 'status-detail') return undefined
   const isZh = isZhLocale(request.locale)
-  const { relayUrl, relayToken } = await readDefaultConsoleConfig()
-  const snap = await buildConsoleSnapshot(relayUrl, relayToken)
+  const snap = await buildConsoleSnapshot()
 
   const titleMap = {
-    unconfigured: isZh ? 'GitHub 中转 Bot（待配置）' : 'GitHub Relay Bot (Not configured)',
+    unconfigured: isZh ? 'GitHub 中转 Bot（待完成一次配置）' : 'GitHub Relay Bot (Setup required)',
     unauthorized: isZh ? '鉴权失败（HTTP 401）' : 'Authentication failed (HTTP 401)',
     unreachable: isZh ? '无法连接中转服务' : 'Relay server unreachable',
     error: isZh ? '中转服务异常' : 'Relay server error',
     app_pending: isZh ? '中转在线 · 待创建 GitHub App' : 'Relay online · GitHub App pending',
-    ready: isZh ? 'GitHub 中转已就绪' : 'GitHub Relay ready',
+    ready: isZh ? 'GitHub 共享中转已就绪' : 'GitHub shared relay ready',
   }
 
+  const repos = snap.installations.flatMap((item) => (Array.isArray(item.repositories) ? item.repositories : []))
   const body =
     snap.status === 'unconfigured'
       ? isZh
         ? [
-            '### 3 步开启实时自动监听',
+            '### 只需配一次，所有 Bot 直接共享（Orca 同款体验）',
             '',
-            '1. 在 Sealos App Launchpad 部署仓库 `server/` 镜像，设置 `RELAY_AUTH_TOKEN` 并开启公网 HTTPS 地址。',
-            '2. 在插件设置中填入 **中转服务地址** 与 **RELAY_AUTH_TOKEN**，并打开 `<relay>/setup` 一键创建 GitHub App。',
-            '3. 在任意 Bot 的 **设置 › 入口 › 添加外部渠道 › GitHub（自建中转）** 中绑定并启动连接。',
+            '1. 在本插件设置中填一次 **中转服务地址** 与 **RELAY_AUTH_TOKEN**。',
+            '2. 在 GitHub 安装 / 增删要监听的仓库（不用在每个 Bot 里重复填地址和 Token）。',
+            '3. 在任意 Bot 的 **设置 › 入口** 开启 GitHub 渠道即可接收实时事件。',
           ].join('\n')
         : [
-            '### Enable real-time GitHub webhooks in 3 steps',
+            '### Configure once, share across all Bots (Orca-style)',
             '',
-            '1. Deploy the `server/` Docker image on Sealos App Launchpad with `RELAY_AUTH_TOKEN` and a public HTTPS domain.',
-            '2. Enter **Relay Server URL** and **Relay auth token** in plugin settings, then open `<relay>/setup` to create your GitHub App.',
-            "3. Add **GitHub (Relay)** under your Bot's **Settings › Entries** and start the connection.",
+            '1. Enter your **Relay Server URL** and **RELAY_AUTH_TOKEN** once in plugin settings.',
+            '2. Install the GitHub App on GitHub and pick the repositories to watch.',
+            "3. Enable the GitHub channel under any Bot's **Settings › Entries** — zero repeated URL/Token entry.",
           ].join('\n')
       : [
           snap.errorMessage ? `> ${snap.errorMessage}` : '',
-          snap.setupUrl ? (isZh ? `- 一键创建/配置 GitHub App：${snap.setupUrl}` : `- App setup: ${snap.setupUrl}`) : '',
-          snap.installUrl ? (isZh ? `- 安装/管理仓库权限：${snap.installUrl}` : `- Install/manage repos: ${snap.installUrl}`) : '',
+          snap.installUrl
+            ? isZh
+              ? `- 在 GitHub 安装 / 增删仓库：${snap.installUrl}`
+              : `- Manage GitHub App repos: ${snap.installUrl}`
+            : '',
+          repos.length > 0
+            ? isZh
+              ? `- 已授权仓库（${repos.length}）：${repos.slice(0, 12).join(', ')}${repos.length > 12 ? ' …' : ''}`
+              : `- Authorized repos (${repos.length}): ${repos.slice(0, 12).join(', ')}${repos.length > 12 ? ' …' : ''}`
+            : '',
           isZh
             ? `- 最近事件数：${snap.recentEvents.length} · 离线待补发：${snap.pendingDeliveries}`
             : `- Recent events: ${snap.recentEvents.length} · Queued offline: ${snap.pendingDeliveries}`,
@@ -940,9 +791,9 @@ kettu.on('view.data', async (request) => {
     ),
     fields: [
       { label: isZh ? '中转地址' : 'Relay URL', value: snap.relayUrl || '—', mono: true },
-      { label: isZh ? '活跃连接' : 'Active connections', value: String(snap.activeConnections) },
-      { label: isZh ? '在线主机' : 'Online hosts', value: String(snap.onlineHostIds.length) },
-      { label: isZh ? '离线队列' : 'Offline queue', value: String(snap.pendingDeliveries) },
+      { label: isZh ? '长连接状态' : 'WebSocket', value: snap.wsConnected ? (isZh ? '在线' : 'Online') : (isZh ? '未连接' : 'Offline') },
+      { label: isZh ? '已授权仓库' : 'Repos', value: String(repos.length) },
+      { label: isZh ? '离线队列' : 'Queued', value: String(snap.pendingDeliveries) },
     ],
     body,
     actions: [

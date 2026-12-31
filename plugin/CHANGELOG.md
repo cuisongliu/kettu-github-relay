@@ -1,10 +1,13 @@
 # Changelog
 
+## 0.2.0 - 2026-12-31
+
+- Switched `botChannels` to `sharedApp: true` (Orca-style UX): enter `relayUrl` and `RELAY_AUTH_TOKEN` **once** in plugin settings, and share a single outbound WebSocket across all Kettu Bots.
+- Removed per-Bot duplicate URL/Token/events forms and fixed truncated field descriptions.
+- Promoted **Install / Manage Repos** button in the custom console so repositories are picked directly when installing the GitHub App on GitHub; Kettu routes incoming deliveries via `@handle` and each Bot's `scope`.
+- Added **Reconnect** action in the custom console to apply setting changes immediately.
+
 ## 0.1.0 - 2026-12-31
 
 - Initial release of `github-relay-bot` paired with the self-hosted Sealos / Docker Node.js relay server (`server/`).
-- Switched relay backend from Cloudflare Workers to a Node.js 22+ container (`node:sqlite` + `ws` + native `node:crypto` supporting PKCS#1 & PKCS#8 PEM directly).
-- Added multiplexed outbound WebSocket client (`botChannels` + `bots.bridge` + `network.custom`), exponential backoff reconnect, `hello`/`ping`/`ack` protocol, and `eyes` reaction + `<app>[bot]` reply routing.
-- Added sandboxed custom setup/status console (`status`) with a `detail` fallback (`status-detail`), supporting light/dark theme tokens, narrow screens, bilingual copy (`en` / `zh-CN`), and empty/loading/error states.
-- Added `olderKettu` compatibility guard dropping bot and non-owner deliveries on older Kettu hosts without role filtering.
-- Added pure-regex relay URL parser to avoid relying on unavailable `URL` globals inside the Kettu sandbox.
+- Added multiplexed outbound WebSocket client, `olderKettu` compatibility guard, custom console (`status`) + `detail` fallback (`status-detail`), and pure-regex URL validation.

@@ -1,10 +1,13 @@
 # 更新日志
 
+## 0.2.0 - 2026-12-31
+
+- 将 `botChannels` 升级为 **`sharedApp: true`**（对齐 Orca 体验）：只需在插件设置页填写 **1 次** `relayUrl` 与 `RELAY_AUTH_TOKEN`，所有 Kettu Bot 直接共享同一条出站 WebSocket 连接。
+- 移除每个 Bot 重复填写的地址/Token/事件表单，修复长说明文案被截断的问题。
+- 控制台主按钮改为 **「在 GitHub 安装 / 选仓库」**，安装 App 时直接选择仓库；消息进来后按 `@handle` 与 Bot `scope` 自动路由。
+- 控制台新增 **「重连」** 按钮，修改配置后立即重连生效。
+
 ## 0.1.0 - 2026-12-31
 
 - 首次发布 `github-relay-bot` 插件与配套的 Sealos / Docker Node.js 自建中转服务（`server/`）。
-- 中转服务端从 Cloudflare Workers 切换为轻量 Node.js 22+ 容器（`node:sqlite` + `ws` + 原生 `node:crypto`，直吃 PKCS#1/PKCS#8 私钥无需转换）。
-- 支持出站多路复用 WebSocket（`botChannels` + `bots.bridge` + `network.custom`）、断线指数退避重连、`hello`/`ping`/`ack` 协议，以及经中转以 `<app>[bot]` 身份回帖和贴 `eyes` 表情。
-- 提供离线沙箱自定义控制台视图（`status`）与 `detail` 兜底视图（`status-detail`），适配浅色/深色主题 CSS 变量、窄屏布局、中英文文案及空态/加载/错误态。
-- 增加 `olderKettu` 兼容保护：在不支持角色筛选的旧版 Kettu 上自动丢弃 Bot 与非 Owner 消息。
-- 将中转 URL 解析改为纯正则实现，修复 Kettu 沙箱无全局 `URL` 构造函数导致的校验误报。
+- 支持出站 WebSocket、`olderKettu` 兼容保护、自定义控制台与 `detail` 兜底、纯正则 URL 校验。
