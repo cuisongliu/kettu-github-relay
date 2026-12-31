@@ -227,3 +227,65 @@ test('status custom view (ui.message) and detail fallback handle unconfigured, 4
   assert.equal(readyFallback.icon, 'check')
   assert.match(readyFallback.title, /ready/i)
 })
+
+test('olderKettu compatibility drops bot and non-owner messages while allowing owner', async () => {
+  let socketId = ''
+  const plugin = loadPlugin(PLUGIN_DIR, {
+    olderKettu: true,
+    credentials: { 'conn-1': BASE_CREDS },
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({ ok: true, appConfigured: true, appSlug: 'my-relay' }),
+    }),
+    wsOpen: (socket) => {
+      socketId = socket.id
+    },
+  })
+
+  await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_REF })
+  await plugin.emit('network.ws.open', { id: socketId })
+
+  const baseDelivery = {
+    type: 'delivery',
+    event: 'issue_comment',
+    action: 'created',
+    installationId: 77,
+    repo: 'cuisongliu/kettu-github-relay',
+    number: 8,
+    title: 'Compat check',
+    state: 'open',
+    labels: [],
+    commentId: 1001,
+    mentionHandle: 'dev',
+    summary: 'hello',
+    url: 'https://github.com/cuisongliu/kettu-github-relay/issues/8#issuecomment-1001',
+    createdAt: '2026-12-31T10:00:00Z',
+  }
+
+  // Bot message must be dropped
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...baseDelivery, deliveryId: 'd-bot', authorId: '1', authorLogin: 'my-relay[bot]', authorRole: 'other', fromBot: true }),
+  })
+  // Non-owner message must be dropped
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...baseDelivery, deliveryId: 'd-other', authorId: '2', authorLogin: 'stranger', authorRole: 'other', fromBot: false }),
+  })
+  // Maintainer without owner role must be dropped on olderKettu
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...baseDelivery, deliveryId: 'd-maint', authorId: '3', authorLogin: 'collab', authorRole: 'maintainer', fromBot: false }),
+  })
+  assert.equal(plugin.inbounds.length, 0)
+
+  // Owner message still passes through
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...baseDelivery, deliveryId: 'd-owner', authorId: '4', authorLogin: 'cuisongliu', authorRole: 'owner', fromBot: false }),
+  })
+  assert.equal(plugin.inbounds.length, 1)
+  assert.equal(plugin.inbounds[0].dedupId, 'gh-relay:d-owner')
+
+  await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-1' })
+})

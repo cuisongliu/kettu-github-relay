@@ -60,6 +60,7 @@ const MAX_RETRY_MS = 30_000
  *   ref: import('../node_modules/@kettuai/plugin-api/index').BotChannelConnectionRef
  *   config: RelayConfig
  *   identity: import('../node_modules/@kettuai/plugin-api/index').BotChannelIdentity
+ *   knowsRoles: boolean
  * }} HubEntry
  *
  * @typedef {{
@@ -534,6 +535,20 @@ async function buildConsoleSnapshot(workerUrl, relayToken) {
   }
 }
 
+/**
+ * Whether this Kettu supports role-based filtering and bot-sender dropping. Older hosts treat
+ * every delivered message as coming from the owner, so we drop bot and non-owner messages there.
+ * @param {string} connectionId
+ */
+async function hostKnowsRoles(connectionId) {
+  try {
+    const answer = await kettu.call('bots.list', { channel: CHANNEL_ID, connection: connectionId })
+    return answer.roles === true
+  } catch {
+    return false
+  }
+}
+
 async function readDefaultConsoleConfig() {
   let workerUrl = ''
   let relayToken = ''
@@ -609,6 +624,22 @@ kettu.on('network.ws.message', async ({ id, data }) => {
           deliveryId: delivery.deliveryId,
           status: 'rejected',
           reason: 'No matching Bot connection for this repo/event',
+        }),
+      })
+      .catch(() => {})
+    return
+  }
+
+  // On older Kettu hosts without `roles: true`, drop bot messages and non-owner deliveries locally.
+  if (!entry.knowsRoles && (delivery.fromBot || delivery.authorRole !== 'owner')) {
+    await kettu
+      .call('network.ws.send', {
+        id,
+        data: JSON.stringify({
+          type: 'ack',
+          deliveryId: delivery.deliveryId,
+          status: 'rejected',
+          reason: 'Dropped on older Kettu host without role filtering',
         }),
       })
       .catch(() => {})
@@ -765,7 +796,8 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
     hubs.set(key, hub)
   }
   const identity = buildIdentity(config.workerUrl, config.repos, appSlug)
-  hub.entries.set(connection.id, { ref: connection, config, identity })
+  const knowsRoles = await hostKnowsRoles(connection.id)
+  hub.entries.set(connection.id, { ref: connection, config, identity, knowsRoles })
   connectionToHubKey.set(connection.id, key)
 
   if (hub.connected && hub.socketId) {
