@@ -2,14 +2,24 @@ import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { WebSocketServer } from 'ws'
-import { verifyBearerToken, verifyGitHubSignature, verifySetupAuth } from './crypto.mjs'
+import {
+  randomToken,
+  sha256Hex,
+  timingSafeEqualString,
+  verifyBearerToken,
+  verifyGitHubSignature,
+  verifySetupAuth,
+} from './crypto.mjs'
 import {
   addAppEyesReaction,
   exchangeManifestCode,
+  exchangeOAuthCode,
+  fetchGitHubUser,
   listAppInstallations,
   postAppComment,
   renderManifestCallbackHtml,
   renderManifestSetupHtml,
+  renderOAuthResultHtml,
 } from './github.mjs'
 import { compactWebhookEvent, normalizeRepo, RELAY_VERSION } from './protocol.mjs'
 import { RelayHub, RelayStore } from './store.mjs'
@@ -27,8 +37,11 @@ function readConfig(env = process.env) {
     appId: String(env.GITHUB_APP_ID || '').trim(),
     privateKeyPem: String(env.GITHUB_APP_PRIVATE_KEY || ''),
     webhookSecret: String(env.GITHUB_WEBHOOK_SECRET || '').trim(),
+    clientId: String(env.GITHUB_APP_CLIENT_ID || '').trim(),
+    clientSecret: String(env.GITHUB_APP_CLIENT_SECRET || '').trim(),
     appSlug: String(env.APP_SLUG || '').trim(),
     githubApiBase: String(env.GITHUB_API_BASE || 'https://api.github.com').trim().replace(/\/+$/, ''),
+    githubOAuthBase: String(env.GITHUB_OAUTH_BASE || 'https://github.com').trim().replace(/\/+$/, ''),
     ownerGithubIds: new Set(
       String(env.OWNER_GITHUB_IDS || '')
         .split(/[,\s]+/)
@@ -89,6 +102,34 @@ function resolveOrigin(req, config) {
 /** @param {ReturnType<typeof readConfig>} config */
 function isAppConfigured(config) {
   return Boolean(config.appId && config.privateKeyPem && config.webhookSecret)
+}
+
+/** @param {ReturnType<typeof readConfig>} config */
+function isOAuthConfigured(config) {
+  return Boolean(config.clientId && config.clientSecret && config.ownerGithubIds.size > 0)
+}
+
+/**
+ * Extracts raw Bearer token from an Authorization header.
+ * @param {string | undefined | null} authHeader
+ */
+function extractBearer(authHeader) {
+  if (!authHeader) return ''
+  const match = /^Bearer\s+(.+)$/i.exec(String(authHeader).trim())
+  return match ? match[1].trim() : ''
+}
+
+/**
+ * Verifies either the static operator `RELAY_AUTH_TOKEN` or a revocable OAuth session token.
+ * @param {string | undefined | null} authHeader
+ * @param {ReturnType<typeof readConfig>} config
+ * @param {RelayStore} store
+ */
+function verifyApiOrSessionToken(authHeader, config, store) {
+  if (verifyBearerToken(authHeader, config.relayAuthToken)) return true
+  const raw = extractBearer(authHeader)
+  if (!raw || !raw.startsWith('kgr_')) return false
+  return Boolean(store.verifyAuthTokenHash(sha256Hex(raw)))
 }
 
 /** @param {ReturnType<typeof readConfig>} config */
@@ -187,8 +228,172 @@ export function createRelayServer(options = {}) {
           version: RELAY_VERSION,
           runtime: 'node-sealos',
           appConfigured: isAppConfigured(config),
+          oauthConfigured: isOAuthConfigured(config),
           appSlug: config.appSlug || null,
         })
+        return
+      }
+
+      // =========================================================================
+      // GitHub OAuth login (Orca-style: zero manual URL/Token entry in Kettu)
+      // =========================================================================
+      if (url.pathname === '/v1/auth/start' && method === 'POST') {
+        if (!isOAuthConfigured(config)) {
+          sendJson(res, 503, {
+            error: 'GitHub OAuth login is not configured (requires GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET, and OWNER_GITHUB_IDS).',
+          })
+          return
+        }
+        const state = randomToken(24)
+        const sessionCode = randomToken(32)
+        store.createOAuthSession({ state, sessionCodeHash: sha256Hex(sessionCode) })
+        const redirectUri = `${origin}/auth/callback`
+        const authorizeUrl = `${config.githubOAuthBase}/login/oauth/authorize?client_id=${encodeURIComponent(config.clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&state=${encodeURIComponent(state)}`
+        sendJson(res, 200, {
+          authorizeUrl,
+          state,
+          sessionCode,
+          expiresInSec: 600,
+        })
+        return
+      }
+
+      if (url.pathname === '/auth/callback' && method === 'GET') {
+        if (!isOAuthConfigured(config)) {
+          sendHtml(
+            res,
+            503,
+            renderOAuthResultHtml({ ok: false, title: '未启用 OAuth 登录', detail: '请先在 Sealos 配置 GITHUB_APP_CLIENT_ID、GITHUB_APP_CLIENT_SECRET 与 OWNER_GITHUB_IDS。' }),
+            { 'cache-control': 'no-store' },
+          )
+          return
+        }
+        const code = String(url.searchParams.get('code') || '').trim()
+        const state = String(url.searchParams.get('state') || '').trim()
+        if (!code || !state) {
+          sendHtml(
+            res,
+            400,
+            renderOAuthResultHtml({ ok: false, title: '参数缺失', detail: '缺少 code 或 state，请回到 Kettu 重新发起登录。' }),
+            { 'cache-control': 'no-store' },
+          )
+          return
+        }
+        const session = store.getOAuthSession(state)
+        if (!session || String(session.status) !== 'pending') {
+          sendHtml(
+            res,
+            400,
+            renderOAuthResultHtml({ ok: false, title: '登录会话已失效', detail: '请回到 Kettu 重新点击「用 GitHub 登录」。' }),
+            { 'cache-control': 'no-store' },
+          )
+          return
+        }
+        try {
+          const accessToken = await exchangeOAuthCode({
+            clientId: config.clientId,
+            clientSecret: config.clientSecret,
+            code,
+            redirectUri: `${origin}/auth/callback`,
+            oauthBase: config.githubOAuthBase,
+          })
+          const user = await fetchGitHubUser({ accessToken, apiBase: config.githubApiBase })
+          if (!config.ownerGithubIds.has(user.id)) {
+            store.completeOAuthSession({ state, status: 'denied', githubId: user.id, githubLogin: user.login })
+            sendHtml(
+              res,
+              403,
+              renderOAuthResultHtml({
+                ok: false,
+                title: '无权登录',
+                detail: `账号 @${user.login} 不在 OWNER_GITHUB_IDS 白名单内。`,
+              }),
+              { 'cache-control': 'no-store' },
+            )
+            return
+          }
+          const sessionToken = `kgr_${randomToken(32)}`
+          store.createAuthToken({
+            tokenHash: sha256Hex(sessionToken),
+            githubId: user.id,
+            githubLogin: user.login,
+          })
+          store.completeOAuthSession({
+            state,
+            status: 'ok',
+            pickupToken: sessionToken,
+            githubId: user.id,
+            githubLogin: user.login,
+          })
+          sendHtml(
+            res,
+            200,
+            renderOAuthResultHtml({
+              ok: true,
+              title: `登录成功：@${user.login}`,
+              detail: '可以关闭此页面，返回 Kettu 控制台继续使用。',
+            }),
+            { 'cache-control': 'no-store' },
+          )
+        } catch (err) {
+          sendHtml(
+            res,
+            502,
+            renderOAuthResultHtml({ ok: false, title: '登录失败', detail: err instanceof Error ? err.message : String(err) }),
+            { 'cache-control': 'no-store' },
+          )
+        }
+        return
+      }
+
+      if (url.pathname === '/v1/auth/poll' && method === 'POST') {
+        const rawBuf = await readRawBody(req)
+        const body = JSON.parse(rawBuf.toString('utf8'))
+        const state = String(body.state || '').trim()
+        const sessionCode = String(body.sessionCode || '').trim()
+        if (!state || !sessionCode) {
+          sendJson(res, 400, { status: 'invalid' })
+          return
+        }
+        const session = store.getOAuthSession(state)
+        if (!session) {
+          sendJson(res, 200, { status: 'expired' })
+          return
+        }
+        if (!timingSafeEqualString(sha256Hex(sessionCode), String(session.session_code_hash))) {
+          sendJson(res, 401, { status: 'unauthorized' })
+          return
+        }
+        const status = String(session.status)
+        if (status === 'pending') {
+          sendJson(res, 200, { status: 'pending' })
+          return
+        }
+        if (status === 'denied') {
+          sendJson(res, 200, { status: 'denied', login: session.github_login ?? null })
+          return
+        }
+        if (status === 'ok' && session.pickup_token) {
+          const token = String(session.pickup_token)
+          store.clearOAuthPickup(state)
+          sendJson(res, 200, {
+            status: 'ok',
+            token,
+            githubId: String(session.github_id ?? ''),
+            login: String(session.github_login ?? ''),
+          })
+          return
+        }
+        sendJson(res, 200, { status: 'expired' })
+        return
+      }
+
+      if (url.pathname === '/v1/auth/logout' && method === 'POST') {
+        const raw = extractBearer(req.headers.authorization)
+        if (raw && raw.startsWith('kgr_')) {
+          store.revokeAuthTokenHash(sha256Hex(raw))
+        }
+        sendJson(res, 200, { ok: true })
         return
       }
 
@@ -275,7 +480,7 @@ export function createRelayServer(options = {}) {
       }
 
       if (url.pathname.startsWith('/v1/')) {
-        if (!verifyBearerToken(req.headers.authorization, config.relayAuthToken)) {
+        if (!verifyApiOrSessionToken(req.headers.authorization, config, store)) {
           sendJson(res, 401, { error: 'Unauthorized' })
           return
         }
@@ -368,7 +573,7 @@ export function createRelayServer(options = {}) {
       socket.destroy()
       return
     }
-    if (!verifyBearerToken(req.headers.authorization, config.relayAuthToken)) {
+    if (!verifyApiOrSessionToken(req.headers.authorization, config, store)) {
       socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n')
       socket.destroy()
       return

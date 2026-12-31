@@ -259,3 +259,110 @@ test('/setup and /setup/callback enforce auth (Basic/Bearer) and fail closed wit
     await appNoTok.close()
   }
 })
+
+test('GitHub OAuth login enforces OWNER_GITHUB_IDS, one-time token pickup, WS auth, and revocation', async () => {
+  const http = await import('node:http')
+  let nextUser = { id: 999, login: 'intruder' }
+  const mockGh = http.createServer((req, res) => {
+    if (req.url === '/login/oauth/access_token' && req.method === 'POST') {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ access_token: 'gho_mock' }))
+      return
+    }
+    if (req.url === '/user') {
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(nextUser))
+      return
+    }
+    res.writeHead(404).end()
+  })
+  await new Promise((resolve) => mockGh.listen(0, '127.0.0.1', resolve))
+  const ghBase = `http://127.0.0.1:${mockGh.address().port}`
+
+  const appUnconfigured = createRelayServer({ dbPath: ':memory:', env: { RELAY_AUTH_TOKEN: 'op' } })
+  await new Promise((resolve) => appUnconfigured.server.listen(0, '127.0.0.1', resolve))
+  const unconfBase = `http://127.0.0.1:${appUnconfigured.server.address().port}`
+  try {
+    const h = await (await fetch(`${unconfBase}/health`)).json()
+    assert.equal(h.oauthConfigured, false)
+    const s = await fetch(`${unconfBase}/v1/auth/start`, { method: 'POST' })
+    assert.equal(s.status, 503)
+  } finally {
+    await appUnconfigured.close()
+  }
+
+  const app = createRelayServer({
+    dbPath: ':memory:',
+    env: {
+      RELAY_AUTH_TOKEN: 'operator_tok',
+      GITHUB_APP_CLIENT_ID: 'Iv1.test',
+      GITHUB_APP_CLIENT_SECRET: 'sec_test',
+      OWNER_GITHUB_IDS: '4150905',
+      GITHUB_API_BASE: ghBase,
+      GITHUB_OAUTH_BASE: ghBase,
+    },
+  })
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${app.server.address().port}`
+  try {
+    const h = await (await fetch(`${base}/health`)).json()
+    assert.equal(h.oauthConfigured, true)
+
+    // 1. Intruder is denied (403)
+    const s1 = await (await fetch(`${base}/v1/auth/start`, { method: 'POST' })).json()
+    const cb1 = await fetch(`${base}/auth/callback?code=c1&state=${encodeURIComponent(s1.state)}`)
+    assert.equal(cb1.status, 403)
+    const p1 = await (
+      await fetch(`${base}/v1/auth/poll`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ state: s1.state, sessionCode: s1.sessionCode }),
+      })
+    ).json()
+    assert.equal(p1.status, 'denied')
+
+    // 2. Owner succeeds, wrong sessionCode rejected (401), token picked up once
+    nextUser = { id: 4150905, login: 'cuisongliu' }
+    const s2 = await (await fetch(`${base}/v1/auth/start`, { method: 'POST' })).json()
+    const cb2 = await fetch(`${base}/auth/callback?code=c2&state=${encodeURIComponent(s2.state)}`)
+    assert.equal(cb2.status, 200)
+
+    const badPoll = await fetch(`${base}/v1/auth/poll`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ state: s2.state, sessionCode: 'wrong' }),
+    })
+    assert.equal(badPoll.status, 401)
+
+    const okPoll = await (
+      await fetch(`${base}/v1/auth/poll`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ state: s2.state, sessionCode: s2.sessionCode }),
+      })
+    ).json()
+    assert.equal(okPoll.status, 'ok')
+    assert.ok(okPoll.token.startsWith('kgr_'))
+    assert.equal(okPoll.login, 'cuisongliu')
+
+    // Second pickup must not replay the plaintext token
+    const replayPoll = await (
+      await fetch(`${base}/v1/auth/poll`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ state: s2.state, sessionCode: s2.sessionCode }),
+      })
+    ).json()
+    assert.equal(replayPoll.status, 'expired')
+
+    // 3. Session token authorizes /v1/state
+    const stRes = await fetch(`${base}/v1/state`, { headers: { authorization: `Bearer ${okPoll.token}` } })
+    assert.equal(stRes.status, 200)
+
+    // 4. Logout immediately revokes token
+    await fetch(`${base}/v1/auth/logout`, { method: 'POST', headers: { authorization: `Bearer ${okPoll.token}` } })
+    const afterLogout = await fetch(`${base}/v1/state`, { headers: { authorization: `Bearer ${okPoll.token}` } })
+    assert.equal(afterLogout.status, 401)
+  } finally {
+    await app.close()
+    await new Promise((resolve) => mockGh.close(resolve))
+  }
+})

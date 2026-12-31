@@ -46,6 +46,22 @@ export class RelayStore {
         created_at TEXT NOT NULL,
         ts INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS oauth_sessions (
+        state TEXT PRIMARY KEY,
+        session_code_hash TEXT NOT NULL,
+        status TEXT NOT NULL,
+        pickup_token TEXT,
+        github_id TEXT,
+        github_login TEXT,
+        expires_at INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS auth_tokens (
+        token_hash TEXT PRIMARY KEY,
+        github_id TEXT NOT NULL,
+        github_login TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        expires_at INTEGER NOT NULL
+      );
     `)
     this.stmtCheckSeen = this.db.prepare('SELECT 1 AS found FROM seen_deliveries WHERE delivery_id = ?')
     this.stmtMarkSeen = this.db.prepare('INSERT INTO seen_deliveries (delivery_id, seen_at) VALUES (?, ?)')
@@ -72,9 +88,12 @@ export class RelayStore {
   }
 
   pruneOld() {
-    const cutoff = Date.now() - RETENTION_MS
+    const now = Date.now()
+    const cutoff = now - RETENTION_MS
     this.db.prepare('DELETE FROM seen_deliveries WHERE seen_at < ?').run(cutoff)
     this.db.prepare('DELETE FROM pending_deliveries WHERE created_at < ?').run(cutoff)
+    this.db.prepare('DELETE FROM oauth_sessions WHERE expires_at < ?').run(now)
+    this.db.prepare('DELETE FROM auth_tokens WHERE expires_at < ?').run(now)
     this.db
       .prepare(
         `DELETE FROM recent_events WHERE delivery_id NOT IN (
@@ -150,6 +169,70 @@ export class RelayStore {
       createdAt: String(row.created_at),
     }))
     return { pendingDeliveries, recentEvents }
+  }
+
+  /** @param {{ state: string; sessionCodeHash: string; ttlMs?: number }} params */
+  createOAuthSession({ state, sessionCodeHash, ttlMs = 10 * 60_000 }) {
+    this.pruneOld()
+    this.db
+      .prepare(
+        `INSERT INTO oauth_sessions (state, session_code_hash, status, pickup_token, github_id, github_login, expires_at)
+         VALUES (?, ?, 'pending', NULL, NULL, NULL, ?)`,
+      )
+      .run(state, sessionCodeHash, Date.now() + ttlMs)
+  }
+
+  /** @param {string} state */
+  getOAuthSession(state) {
+    this.pruneOld()
+    return this.db
+      .prepare('SELECT state, session_code_hash, status, pickup_token, github_id, github_login, expires_at FROM oauth_sessions WHERE state = ?')
+      .get(state)
+  }
+
+  /** @param {{ state: string; status: 'ok' | 'denied'; pickupToken?: string | null; githubId?: string | null; githubLogin?: string | null }} params */
+  completeOAuthSession({ state, status, pickupToken = null, githubId = null, githubLogin = null }) {
+    this.db
+      .prepare(
+        `UPDATE oauth_sessions
+         SET status = ?, pickup_token = ?, github_id = ?, github_login = ?
+         WHERE state = ? AND status = 'pending'`,
+      )
+      .run(status, pickupToken, githubId, githubLogin, state)
+  }
+
+  /** @param {string} state */
+  clearOAuthPickup(state) {
+    this.db.prepare('UPDATE oauth_sessions SET pickup_token = NULL WHERE state = ?').run(state)
+  }
+
+  /** @param {{ tokenHash: string; githubId: string; githubLogin: string; ttlMs?: number }} params */
+  createAuthToken({ tokenHash, githubId, githubLogin, ttlMs = 90 * 24 * 60 * 60_000 }) {
+    const now = Date.now()
+    this.db
+      .prepare(
+        `INSERT INTO auth_tokens (token_hash, github_id, github_login, created_at, expires_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      )
+      .run(tokenHash, githubId, githubLogin, now, now + ttlMs)
+  }
+
+  /** @param {string} tokenHash */
+  verifyAuthTokenHash(tokenHash) {
+    const row = this.db
+      .prepare('SELECT token_hash, github_id, github_login, expires_at FROM auth_tokens WHERE token_hash = ?')
+      .get(tokenHash)
+    if (!row) return null
+    if (Number(row.expires_at) < Date.now()) {
+      this.db.prepare('DELETE FROM auth_tokens WHERE token_hash = ?').run(tokenHash)
+      return null
+    }
+    return { githubId: String(row.github_id), githubLogin: String(row.github_login) }
+  }
+
+  /** @param {string} tokenHash */
+  revokeAuthTokenHash(tokenHash) {
+    this.db.prepare('DELETE FROM auth_tokens WHERE token_hash = ?').run(tokenHash)
   }
 
   close() {

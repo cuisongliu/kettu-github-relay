@@ -1,13 +1,15 @@
 # 更新日志
 
+## 0.3.0 - 2026-12-31
+
+- 新增 **GitHub OAuth 一键登录**（Orca 同款体验，装完无需手填任何地址或 Token）。服务端强制校验 `OWNER_GITHUB_IDS` 白名单，签发可撤销随机 Token（`kgr_*`，服务端仅存 SHA-256 哈希）并支持退出登录立即吊销。
+- 网络权限从高危 **`network.custom`** 降级为普通 **`network:stgxuaxuewyn.sealosbja.site`**（仓库仅含公开域名，零密钥）。
+- 控制台与 `detail` 兜底视图支持 **用 GitHub 登录**、等待授权状态、**在 GitHub 安装 / 选仓库** 与 **退出登录**。
+
 ## 0.2.0 - 2026-12-31
 
-- 将 `botChannels` 升级为 **`sharedApp: true`**（对齐 Orca 体验）：只需在插件设置页填写 **1 次** `relayUrl` 与 `RELAY_AUTH_TOKEN`，所有 Kettu Bot 直接共享同一条出站 WebSocket 连接。
-- 移除每个 Bot 重复填写的地址/Token/事件表单，修复长说明文案被截断的问题。
-- 控制台主按钮改为 **「在 GitHub 安装 / 选仓库」**，安装 App 时直接选择仓库；消息进来后按 `@handle` 与 Bot `scope` 自动路由。
-- 控制台新增 **「重连」** 按钮，修改配置后立即重连生效。
+- 将 `botChannels` 升级为 `sharedApp: true`（所有 Bot 共享单条出站 WebSocket）。
 
 ## 0.1.0 - 2026-12-31
 
-- 首次发布 `github-relay-bot` 插件与配套的 Sealos / Docker Node.js 自建中转服务（`server/`）。
-- 支持出站 WebSocket、`olderKettu` 兼容保护、自定义控制台与 `detail` 兜底、纯正则 URL 校验。
+- 首次发布，配套 Sealos / Docker Node.js 中转服务端（`server/`）。

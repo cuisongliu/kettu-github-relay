@@ -2,13 +2,13 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "github-relay-bot",
   "displayName": "GitHub Relay Bot",
-  "version": "0.2.0",
-  "description": "GitHub webhooks via your own Sealos / Docker relay.",
+  "version": "0.3.0",
+  "description": "GitHub webhooks via Sealos relay with GitHub OAuth.",
   "author": { "name": "cuisongliu" },
   "homepage": "https://github.com/cuisongliu/kettu-github-relay",
   "repository": "https://github.com/cuisongliu/kettu-github-relay",
   "license": "MIT",
-  "keywords": ["github", "bot", "webhook", "sealos", "docker", "channel", "relay", "shared-app"],
+  "keywords": ["github", "bot", "webhook", "oauth", "sealos", "channel", "relay", "shared-app"],
   "extensions": {
     "sh.kettu": {
       "format": 1,
@@ -16,41 +16,23 @@
       "kettu": ">=0.1.98 || 0.0.0",
       "title": { "en": "GitHub Relay Bot", "zh-CN": "GitHub 自建中转 Bot" },
       "description": {
-        "en": "Configure once, share across all Bots, pick repos on GitHub.",
-        "zh-CN": "全局配一次所有 Bot 共享，像 Orca 一样在 GitHub 安装选仓。"
+        "en": "Orca-style: sign in with GitHub once, pick repos, share across Bots.",
+        "zh-CN": "Orca 同款：点 GitHub 登录一次、选仓库，所有 Bot 共享。"
       },
       "script": "./sh.kettu/main.js",
       "api": 1,
       "permissions": [
         "bots.bridge",
-        "network.custom",
+        "network:stgxuaxuewyn.sealosbja.site",
         "system.open"
       ],
       "settings": [
-        {
-          "key": "relayUrl",
-          "type": "url",
-          "title": { "en": "Relay Server URL", "zh-CN": "中转服务地址（只填一次）" },
-          "description": {
-            "en": "Your Sealos / Docker relay origin, e.g. https://relay.example.sealos.run.",
-            "zh-CN": "自建 Sealos / Docker 中转根地址，所有 Bot 共享。"
-          }
-        },
-        {
-          "key": "relayToken",
-          "type": "secret",
-          "title": { "en": "Relay auth token", "zh-CN": "中转鉴权 Token（只填一次）" },
-          "description": {
-            "en": "Matches RELAY_AUTH_TOKEN on your relay server. Stored in keychain.",
-            "zh-CN": "与服务端 RELAY_AUTH_TOKEN 一致，仅存本机钥匙串。"
-          }
-        },
         {
           "key": "events",
           "type": "string",
           "title": { "en": "Events (optional)", "zh-CN": "监听事件（可选）" },
           "description": {
-            "en": "Comma-separated events. Leave empty for all defaults.",
+            "en": "Comma-separated events. Leave empty for defaults.",
             "zh-CN": "逗号分隔，留空默认监听 Issue / PR / Review / CI。"
           }
         }
@@ -61,8 +43,8 @@
           "shortLabel": "GH",
           "title": { "en": "GitHub", "zh-CN": "GitHub" },
           "description": {
-            "en": "Shared GitHub App relay. Choose repos when installing the App on GitHub.",
-            "zh-CN": "共享 GitHub App 中转，安装 App 时直接选择仓库。"
+            "en": "Shared GitHub App relay. Sign in with GitHub once and pick repos.",
+            "zh-CN": "共享 GitHub App 中转，登录 GitHub 一次并选择仓库即可。"
           },
           "howToAsk": "@{{handle}} <task>",
           "capabilities": {
@@ -102,8 +84,8 @@
           "kind": "custom",
           "title": { "en": "GitHub Relay Console", "zh-CN": "GitHub 中转控制台" },
           "description": {
-            "en": "One-time setup, GitHub App repository management, and live deliveries.",
-            "zh-CN": "一次配置全局共享，管理 GitHub App 仓库与实时投递日志。"
+            "en": "Sign in with GitHub, manage installed repos, and view deliveries.",
+            "zh-CN": "GitHub 一键登录、管理已安装仓库与查看实时投递。"
           },
           "icon": "globe",
           "page": true,

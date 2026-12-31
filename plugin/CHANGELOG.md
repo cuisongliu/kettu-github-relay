@@ -1,13 +1,15 @@
 # Changelog
 
+## 0.3.0 - 2026-12-31
+
+- Added **GitHub OAuth one-click sign-in** (Orca-style, zero manual URL/Token entry). Server verifies `OWNER_GITHUB_IDS` allowlist, issues revocable `kgr_*` session tokens stored as SHA-256 hashes, and supports immediate `/v1/auth/logout` revocation.
+- Downgraded network permission from high-risk `network.custom` to normal `network:stgxuaxuewyn.sealosbja.site` (public domain only; zero secrets in repo).
+- Updated custom console and `status-detail` fallback with **Sign in with GitHub**, waiting state, **Install / Manage Repos**, and **Sign out** actions.
+
 ## 0.2.0 - 2026-12-31
 
-- Switched `botChannels` to `sharedApp: true` (Orca-style UX): enter `relayUrl` and `RELAY_AUTH_TOKEN` **once** in plugin settings, and share a single outbound WebSocket across all Kettu Bots.
-- Removed per-Bot duplicate URL/Token/events forms and fixed truncated field descriptions.
-- Promoted **Install / Manage Repos** button in the custom console so repositories are picked directly when installing the GitHub App on GitHub; Kettu routes incoming deliveries via `@handle` and each Bot's `scope`.
-- Added **Reconnect** action in the custom console to apply setting changes immediately.
+- Switched `botChannels` to `sharedApp: true` (one shared WebSocket across all Bots).
 
 ## 0.1.0 - 2026-12-31
 
-- Initial release of `github-relay-bot` paired with the self-hosted Sealos / Docker Node.js relay server (`server/`).
-- Added multiplexed outbound WebSocket client, `olderKettu` compatibility guard, custom console (`status`) + `detail` fallback (`status-detail`), and pure-regex URL validation.
+- Initial release with Sealos / Docker Node.js relay server (`server/`).
