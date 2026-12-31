@@ -11,7 +11,15 @@ export class RelayStore {
   /** @param {string} dbPath */
   constructor(dbPath = ':memory:') {
     if (dbPath !== ':memory:') {
-      fs.mkdirSync(path.dirname(dbPath), { recursive: true })
+      const dir = path.dirname(dbPath)
+      fs.mkdirSync(dir, { recursive: true })
+      try {
+        fs.accessSync(dir, fs.constants.W_OK)
+      } catch {
+        throw new Error(
+          `Database directory "${dir}" is not writable by uid=${process.getuid?.() ?? 'unknown'}. Mount with fsGroup: 1000, use the updated image entrypoint, or set DATA_DIR to a writable path.`,
+        )
+      }
     }
     this.db = new DatabaseSync(dbPath)
     this.db.exec(`
