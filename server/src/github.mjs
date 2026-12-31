@@ -35,7 +35,7 @@ export function renderManifestSetupHtml(origin, suggestedName = 'Kettu Bot Relay
       active: true,
     },
     redirect_url: `${origin}/setup/callback`,
-    public: false,
+    public: true,
     default_permissions: {
       issues: 'write',
       pull_requests: 'write',
@@ -63,23 +63,60 @@ export function renderManifestSetupHtml(origin, suggestedName = 'Kettu Bot Relay
   <style>
     body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 680px; margin: 48px auto; padding: 0 20px; line-height: 1.6; color: #18181b; }
     .card { border: 1px solid #e4e4e7; border-radius: 12px; padding: 24px; background: #fff; }
+    .field { margin: 14px 0; display: flex; flex-direction: column; gap: 6px; }
+    .field label { font-size: 14px; font-weight: 500; }
+    .field input[type="text"] { padding: 8px 10px; border: 1px solid #d4d4d8; border-radius: 8px; font-size: 14px; }
+    .check { display: flex; align-items: flex-start; gap: 8px; margin: 12px 0 18px; font-size: 14px; }
     button { background: #18181b; color: #fff; border: 0; border-radius: 8px; padding: 10px 18px; font-size: 15px; cursor: pointer; }
     button:hover { background: #27272a; }
     code { background: #f4f4f5; padding: 2px 6px; border-radius: 4px; font-size: 13px; }
-    .muted { color: #52525b; font-size: 14px; }
+    .muted { color: #52525b; font-size: 13px; }
+    .err { color: #dc2626; font-size: 13px; min-height: 18px; }
   </style>
 </head>
 <body>
   <div class="card">
     <h1>一键创建 GitHub App（Manifest Flow）</h1>
-    <p class="muted">无需手动勾选十几个权限。点击下方按钮跳转到 GitHub，确认名称后会自动创建已绑定以下 Webhook 的私有 App：</p>
+    <p class="muted">无需手动勾选十几个权限。点击下方按钮跳转到 GitHub，确认名称后会自动创建已绑定以下 Webhook 的 GitHub App：</p>
     <p><code>${escapeHtml(`${origin}/webhook`)}</code></p>
-    <form action="https://github.com/settings/apps/new" method="post">
-      <input type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}" />
+    <form id="manifest-form" action="https://github.com/settings/apps/new" method="post">
+      <div class="field">
+        <label for="org-input">创建到哪个组织（可选，留空则创建在你的个人账号下）</label>
+        <input id="org-input" type="text" placeholder="例如：sealos-apps 或 my-org" autocomplete="off" />
+        <span class="muted">填写组织名后，App 直接归属该组织（适合组织内部私有使用）。</span>
+      </div>
+      <label class="check">
+        <input id="public-input" type="checkbox" checked />
+        <span>允许跨账号 / 组织安装（<code>public: true</code>）。如果仅限单个组织内部安装，可先填写上方组织名并取消勾选。</span>
+      </label>
+      <div id="err-msg" class="err"></div>
+      <input id="manifest-input" type="hidden" name="manifest" value="${escapeHtml(JSON.stringify(manifest))}" />
       <button type="submit">前往 GitHub 创建 App</button>
     </form>
     <p class="muted" style="margin-top:16px">创建完成后将自动回到 <code>/setup/callback</code>，直接把环境变量填回 Sealos 控制台重启即可（Node.js 原生支持 PKCS#1/PKCS#8，无需转换私钥格式）。</p>
   </div>
+  <script>
+    const form = document.getElementById('manifest-form')
+    const orgInput = document.getElementById('org-input')
+    const publicInput = document.getElementById('public-input')
+    const manifestInput = document.getElementById('manifest-input')
+    const errMsg = document.getElementById('err-msg')
+    form.addEventListener('submit', (e) => {
+      errMsg.textContent = ''
+      const org = orgInput.value.trim()
+      if (org && !/^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/.test(org)) {
+        e.preventDefault()
+        errMsg.textContent = '组织名格式不正确（仅允许字母、数字和连字符）。'
+        return
+      }
+      const data = JSON.parse(manifestInput.value)
+      data.public = Boolean(publicInput.checked)
+      manifestInput.value = JSON.stringify(data)
+      form.action = org
+        ? 'https://github.com/organizations/' + encodeURIComponent(org) + '/settings/apps/new'
+        : 'https://github.com/settings/apps/new'
+    })
+  </script>
 </body>
 </html>`
 }

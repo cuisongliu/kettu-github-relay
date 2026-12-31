@@ -12,6 +12,6 @@
 ## 快速接入
 
 1. 在 Sealos App Launchpad 部署仓库内 `server/` Docker 镜像，设置 `RELAY_AUTH_TOKEN` 与 `PUBLIC_URL`，开启公网 HTTPS 地址（端口 `8080`）。
-2. 在浏览器打开 `<your-relay>/setup`，一键通过 GitHub App Manifest 创建 App；将 `APP_SLUG`、`GITHUB_APP_ID`、`GITHUB_WEBHOOK_SECRET`、`GITHUB_APP_PRIVATE_KEY`（Node.js 原生支持 PKCS#1/PKCS#8，无需转换格式）填入 Sealos 环境变量并重启。
+2. 在浏览器打开 `<your-relay>/setup`（弹窗鉴权：用户名任意如 `admin`，密码填 `RELAY_AUTH_TOKEN`），可按需填写目标组织并勾选是否允许跨组织安装（默认 `public: true`），一键创建 GitHub App；将 `APP_SLUG`、`GITHUB_APP_ID`、`GITHUB_WEBHOOK_SECRET`、`GITHUB_APP_PRIVATE_KEY`（Node.js 原生支持 PKCS#1/PKCS#8，无需转换格式）填入 Sealos 环境变量并重启。
 3. 可在插件设置页填写 **中转服务地址** 与 **中转鉴权 Token**，立即启用状态控制台。
 4. 在目标 Bot 的 **设置 › 入口 › 添加外部渠道 › GitHub（自建中转）** 中填写相同信息并启动连接。

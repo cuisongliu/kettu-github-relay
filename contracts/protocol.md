@@ -4,7 +4,8 @@ This document defines the HTTP and WebSocket contract between the self-hosted Se
 
 ## Authentication
 
-All `/v1/*` endpoints require `RELAY_AUTH_TOKEN`:
+All `/v1/*` endpoints require `Authorization: Bearer <RELAY_AUTH_TOKEN>`.
+`/setup` and `/setup/callback` also require `RELAY_AUTH_TOKEN` (HTTP Basic Auth with any username and `RELAY_AUTH_TOKEN` as password, or `Bearer`), failing closed with `503` if unset.
 
 - HTTP: `Authorization: Bearer <RELAY_AUTH_TOKEN>`
 - WebSocket (`/v1/host?hostId=<id>`): `Authorization: Bearer <RELAY_AUTH_TOKEN>` header during upgrade

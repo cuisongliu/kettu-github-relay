@@ -29,6 +29,31 @@ export function verifyBearerToken(authHeader, expectedToken) {
 }
 
 /**
+ * Validates browser setup authentication for `/setup` and `/setup/callback`.
+ * Accepts either `Authorization: Bearer <RELAY_AUTH_TOKEN>` or HTTP Basic Auth
+ * where the password equals `RELAY_AUTH_TOKEN` (any username, e.g. `admin`).
+ * Never accepts tokens in query strings to prevent log/Referer leakage.
+ * @param {string | undefined | null} authHeader
+ * @param {string} expectedToken
+ */
+export function verifySetupAuth(authHeader, expectedToken) {
+  if (!expectedToken || !authHeader) return false
+  if (verifyBearerToken(authHeader, expectedToken)) return true
+  const match = /^Basic\s+([A-Za-z0-9+/=]+)$/i.exec(String(authHeader).trim())
+  if (!match) return false
+  let decoded = ''
+  try {
+    decoded = Buffer.from(match[1], 'base64').toString('utf8')
+  } catch {
+    return false
+  }
+  const sep = decoded.indexOf(':')
+  if (sep < 0) return false
+  const password = decoded.slice(sep + 1)
+  return timingSafeEqualString(password, expectedToken)
+}
+
+/**
  * Verifies GitHub's `X-Hub-Signature-256` webhook signature using Node.js HMAC-SHA256.
  * @param {Buffer | string} rawBody
  * @param {string | undefined | null} signatureHeader
