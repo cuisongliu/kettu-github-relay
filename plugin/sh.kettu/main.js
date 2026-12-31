@@ -1,15 +1,17 @@
 // @ts-check
 
 /**
- * GitHub Relay Bot plugin (sharedApp mode, Orca-style UX):
- * - Configure `relayUrl` and `relayToken` ONCE in plugin settings.
- * - Pick repositories directly when installing/managing your GitHub App on GitHub.
- * - One shared outbound WebSocket serves EVERY Kettu Bot; Kettu routes messages by
- *   `@handle` and each Bot's configured `scope` (repositories).
- * - Only communicates with the relay server origin entered by the user (`network.custom`).
+ * GitHub Relay Bot plugin (v0.3.0 — Orca-style zero-manual-config UX):
+ * - Fixed PUBLIC relay endpoint (zero secrets in repository).
+ * - Sign in once with GitHub OAuth in browser; server verifies OWNER_GITHUB_IDS
+ *   and issues a revocable opaque session token stored strictly in local Kettu storage.
+ * - Single shared outbound WebSocket serves all Bots (`sharedApp: true`).
+ * - Permission downgraded from high-risk `network.custom` to normal `network:stgxuaxuewyn.sealosbja.site`.
  */
 
 const CHANNEL_ID = 'github'
+const RELAY_URL = 'https://stgxuaxuewyn.sealosbja.site'
+const STORAGE_AUTH_KEY = 'oauth_session'
 const DEFAULT_EVENTS = [
   'issues',
   'issue_comment',
@@ -25,9 +27,17 @@ const MAX_KEY_TITLE_CHARS = 120
 const PING_INTERVAL_MS = 30_000
 const MIN_RETRY_MS = 2_000
 const MAX_RETRY_MS = 30_000
+const OAUTH_POLL_INTERVAL_MS = 2_000
+const OAUTH_POLL_MAX_ATTEMPTS = 90
 const MAX_DELIVERY_META = 500
 
 /**
+ * @typedef {{
+ *   token: string
+ *   githubId: string
+ *   login: string
+ * }} StoredAuth
+ *
  * @typedef {{
  *   type: 'delivery'
  *   deliveryId: string
@@ -52,8 +62,6 @@ const MAX_DELIVERY_META = 500
  */
 
 const runtime = {
-  relayUrl: '',
-  relayToken: '',
   events: [...DEFAULT_EVENTS],
   hostId: 'kettu-host',
   appSlug: /** @type {string | null} */ (null),
@@ -65,6 +73,9 @@ const runtime = {
   retryDelayMs: MIN_RETRY_MS,
   pingTimer: /** @type {ReturnType<typeof setTimeout> | null} */ (null),
   reconnectTimer: /** @type {ReturnType<typeof setTimeout> | null} */ (null),
+  pollTimer: /** @type {ReturnType<typeof setTimeout> | null} */ (null),
+  oauthPending: false,
+  oauthError: /** @type {string | null} */ (null),
   /** @type {Array<{ id: string; handle: string; name: string; repos: string[]; events: string[] }>} */
   bots: [],
 }
@@ -105,62 +116,50 @@ function splitList(raw) {
     .filter((item) => item.length > 0)
 }
 
-/**
- * Pure-regex URL origin parser (Kettu's sandbox has no global `URL` constructor).
- * @param {string} raw
- */
-function normalizeRelayUrl(raw) {
-  const trimmed = String(raw ?? '').trim().replace(/\/+$/, '')
-  if (!trimmed) throw new Error('Enter your relay server URL in plugin settings.')
-  const match = /^(https?):\/\/([A-Za-z0-9.-]+(?::\d{1,5})?|\[[0-9a-fA-F:]+\](?::\d{1,5})?)(?:[/?#].*)?$/i.exec(trimmed)
-  if (!match) {
-    throw new Error(`Invalid relay URL "${clip(trimmed, 80)}". Use https://host or http://host.`)
+async function readEventsSetting() {
+  try {
+    const raw = String((await kettu.call('settings.get', 'events')) ?? '').trim()
+    const parsed = splitList(raw)
+      .map((e) => e.toLowerCase())
+      .filter((e) => /^[a-z0-9_]+$/.test(e))
+    return parsed.length > 0 ? [...new Set(parsed)] : [...DEFAULT_EVENTS]
+  } catch {
+    return [...DEFAULT_EVENTS]
   }
-  const protocol = match[1].toLowerCase()
-  const host = match[2]
-  const portMatch = /:(\d+)$/.exec(host)
-  if (portMatch) {
-    const port = Number(portMatch[1])
-    if (!Number.isFinite(port) || port < 1 || port > 65535) {
-      throw new Error(`Invalid port in relay URL "${clip(trimmed, 80)}".`)
+}
+
+/** @returns {Promise<StoredAuth | null>} */
+async function readStoredAuth() {
+  try {
+    const raw = await kettu.call('storage.get', STORAGE_AUTH_KEY)
+    if (raw && typeof raw === 'object') {
+      const obj = /** @type {Record<string, unknown>} */ (raw)
+      if (typeof obj.token === 'string' && obj.token.length > 0 && typeof obj.login === 'string') {
+        return {
+          token: obj.token,
+          githubId: String(obj.githubId ?? ''),
+          login: obj.login,
+        }
+      }
     }
+  } catch {
+    // Ignore storage read failure.
   }
-  return `${protocol}://${host}`
+  return null
 }
 
-/** Reads global shared settings once (never requires re-entry per Bot). */
-async function readSharedSettings() {
-  let rawUrl = ''
-  let rawToken = ''
-  let rawEvents = ''
-  try {
-    rawUrl = String((await kettu.call('settings.get', 'relayUrl')) ?? '').trim()
-  } catch {
-    rawUrl = ''
-  }
-  try {
-    rawToken = String((await kettu.call('settings.secret', 'relayToken')) ?? '').trim()
-  } catch {
-    rawToken = ''
-  }
-  try {
-    rawEvents = String((await kettu.call('settings.get', 'events')) ?? '').trim()
-  } catch {
-    rawEvents = ''
-  }
-  const parsedEvents = splitList(rawEvents)
-    .map((e) => e.toLowerCase())
-    .filter((e) => /^[a-z0-9_]+$/.test(e))
-  return {
-    rawUrl,
-    relayToken: rawToken.replace(/^Bearer\s+/i, ''),
-    events: parsedEvents.length > 0 ? [...new Set(parsedEvents)] : [...DEFAULT_EVENTS],
-  }
+/** @param {StoredAuth} auth */
+async function saveStoredAuth(auth) {
+  await kettu.call('storage.set', STORAGE_AUTH_KEY, auth)
 }
 
-/** @param {string} rawUrl @param {string} hostId */
-function toWsUrl(rawUrl, hostId) {
-  return `${rawUrl.replace(/^http/i, 'ws')}/v1/host?hostId=${encodeURIComponent(hostId)}`
+async function clearStoredAuth() {
+  await kettu.call('storage.delete', STORAGE_AUTH_KEY).catch(() => {})
+}
+
+/** @param {string} hostId */
+function toWsUrl(hostId) {
+  return `${RELAY_URL.replace(/^http/i, 'ws')}/v1/host?hostId=${encodeURIComponent(hostId)}`
 }
 
 /** @param {string} deliveryId @param {{ installationId: number | null; repo: string; number: number; commentId: number | null }} meta */
@@ -172,11 +171,30 @@ function rememberDeliveryMeta(deliveryId, meta) {
   deliveryMeta.set(deliveryId, meta)
 }
 
-/** @param {string} relayUrl @param {string} relayToken */
-async function fetchRelayState(relayUrl, relayToken) {
-  const res = await kettu.call('network.fetch', `${relayUrl}/v1/state`, {
+async function fetchHealth() {
+  const res = await kettu.call('network.fetch', `${RELAY_URL}/health`, {
     method: 'GET',
-    headers: { authorization: `Bearer ${relayToken}` },
+    timeoutMs: 10_000,
+  })
+  if (res.status < 200 || res.status >= 300) return { ok: false, oauthConfigured: false, appConfigured: false, appSlug: null }
+  try {
+    const d = JSON.parse(res.body)
+    return {
+      ok: Boolean(d.ok),
+      oauthConfigured: Boolean(d.oauthConfigured),
+      appConfigured: Boolean(d.appConfigured),
+      appSlug: typeof d.appSlug === 'string' ? d.appSlug : null,
+    }
+  } catch {
+    return { ok: false, oauthConfigured: false, appConfigured: false, appSlug: null }
+  }
+}
+
+/** @param {string} token */
+async function fetchRelayState(token) {
+  const res = await kettu.call('network.fetch', `${RELAY_URL}/v1/state`, {
+    method: 'GET',
+    headers: { authorization: `Bearer ${token}` },
     timeoutMs: 12_000,
   })
   if (res.status === 401) return { ok: false, errorCode: 'unauthorized', status: 401, data: null }
@@ -217,6 +235,14 @@ function clearTimers() {
   }
 }
 
+function stopOAuthPoll() {
+  if (runtime.pollTimer !== null) {
+    clearTimeout(runtime.pollTimer)
+    runtime.pollTimer = null
+  }
+  runtime.oauthPending = false
+}
+
 async function closeSocket() {
   const id = runtime.socketId
   runtime.socketId = null
@@ -225,7 +251,6 @@ async function closeSocket() {
   await kettu.call('network.ws.close', { id, code: 1000 }).catch(() => {})
 }
 
-/** Fetches Bots enabled on the shared `github` channel and reports host role support. */
 async function refreshBotsList() {
   try {
     const answer = await kettu.call('bots.list', { channel: CHANNEL_ID })
@@ -262,7 +287,6 @@ async function sendHello() {
           events: runtime.events,
         }))
       : [{ botId: 'shared', handle: '', name: 'Kettu Shared', repos: [], events: runtime.events }]
-
   await kettu.call('network.ws.send', {
     id: runtime.socketId,
     data: JSON.stringify({ type: 'hello', hostId: runtime.hostId, bots: payloadBots }),
@@ -300,12 +324,16 @@ async function connectSharedSocket(gen) {
   if (!runtime.running || runtime.generation !== gen) return
   await closeSocket()
   clearTimers()
+  const auth = await readStoredAuth()
+  if (!auth) {
+    await reportStatus('error', 'Sign in with GitHub on the plugin console.')
+    return
+  }
   await reportStatus('connecting', null)
-
   try {
     const opened = await kettu.call('network.ws.open', {
-      url: toWsUrl(runtime.relayUrl, runtime.hostId),
-      headers: { authorization: `Bearer ${runtime.relayToken}` },
+      url: toWsUrl(runtime.hostId),
+      headers: { authorization: `Bearer ${auth.token}` },
     })
     if (!runtime.running || runtime.generation !== gen) {
       await kettu.call('network.ws.close', { id: opened.id, code: 1000 }).catch(() => {})
@@ -365,30 +393,24 @@ async function startSharedChannel() {
   runtime.generation++
   clearTimers()
   await closeSocket()
+
+  const auth = await readStoredAuth()
+  if (!auth) {
+    await reportStatus('error', 'Sign in with GitHub on GitHub Relay Console.')
+    return
+  }
+
   await reportStatus('connecting', null)
-
-  const settings = await readSharedSettings()
-  let relayUrl = ''
+  runtime.events = await readEventsSetting()
   try {
-    relayUrl = normalizeRelayUrl(settings.rawUrl)
-  } catch (err) {
-    await reportStatus('error', clip(errorMessage(err), 200))
-    return
-  }
-  if (!settings.relayToken) {
-    await reportStatus('error', 'Enter RELAY_AUTH_TOKEN once in plugin settings.')
-    return
-  }
-
-  try {
-    const check = await fetchRelayState(relayUrl, settings.relayToken)
+    const check = await fetchRelayState(auth.token)
     if (!check.ok) {
-      await reportStatus(
-        'error',
-        check.errorCode === 'unauthorized'
-          ? 'RELAY_AUTH_TOKEN rejected (HTTP 401)'
-          : `Relay server returned HTTP ${check.status}`,
-      )
+      if (check.errorCode === 'unauthorized') {
+        await clearStoredAuth()
+        await reportStatus('error', 'GitHub session expired — sign in again.')
+        return
+      }
+      await reportStatus('error', `Relay server returned HTTP ${check.status}`)
       return
     }
     runtime.appSlug = typeof check.data?.appSlug === 'string' && check.data.appSlug ? check.data.appSlug : null
@@ -397,9 +419,6 @@ async function startSharedChannel() {
     return
   }
 
-  runtime.relayUrl = relayUrl
-  runtime.relayToken = settings.relayToken
-  runtime.events = settings.events
   runtime.running = true
   runtime.retryDelayMs = MIN_RETRY_MS
   await refreshBotsList()
@@ -407,82 +426,211 @@ async function startSharedChannel() {
 }
 
 async function buildConsoleSnapshot() {
-  const settings = await readSharedSettings()
-  const cleanUrl = settings.rawUrl ? settings.rawUrl.replace(/\/+$/, '') : ''
-
-  if (!cleanUrl || !settings.relayToken) {
+  const auth = await readStoredAuth()
+  if (!auth) {
+    let oauthConfigured = false
+    let appConfigured = false
+    try {
+      const health = await fetchHealth()
+      oauthConfigured = health.oauthConfigured
+      appConfigured = health.appConfigured
+      runtime.appSlug = health.appSlug
+    } catch {
+      return {
+        status: 'unreachable',
+        relayUrl: RELAY_URL,
+        oauthConfigured: false,
+        oauthPending: runtime.oauthPending,
+        appConfigured: false,
+        appSlug: null,
+        userLogin: null,
+        installUrl: null,
+        wsConnected: false,
+        onlineHostIds: [],
+        pendingDeliveries: 0,
+        installations: [],
+        recentEvents: [],
+        errorMessage: 'Relay server unreachable',
+      }
+    }
     return {
-      status: 'unconfigured',
-      relayUrl: cleanUrl,
-      setupUrl: cleanUrl ? `${cleanUrl}/setup` : '',
+      status: oauthConfigured ? 'signed_out' : 'oauth_missing',
+      relayUrl: RELAY_URL,
+      oauthConfigured,
+      oauthPending: runtime.oauthPending,
+      appConfigured,
+      appSlug: runtime.appSlug,
+      userLogin: null,
       installUrl: null,
-      appConfigured: false,
-      appSlug: null,
-      wsConnected: runtime.connected,
+      wsConnected: false,
       onlineHostIds: [],
       pendingDeliveries: 0,
       installations: [],
       recentEvents: [],
-      errorCode: null,
-      errorMessage: null,
+      errorMessage: runtime.oauthError,
     }
   }
 
   try {
-    const res = await fetchRelayState(cleanUrl, settings.relayToken)
+    const res = await fetchRelayState(auth.token)
     if (!res.ok) {
+      if (res.errorCode === 'unauthorized') {
+        await clearStoredAuth()
+        return {
+          status: 'signed_out',
+          relayUrl: RELAY_URL,
+          oauthConfigured: true,
+          oauthPending: false,
+          appConfigured: true,
+          appSlug: runtime.appSlug,
+          userLogin: null,
+          installUrl: null,
+          wsConnected: false,
+          onlineHostIds: [],
+          pendingDeliveries: 0,
+          installations: [],
+          recentEvents: [],
+          errorMessage: 'Session expired. Please sign in with GitHub again.',
+        }
+      }
       return {
-        status: res.errorCode === 'unauthorized' ? 'unauthorized' : 'error',
-        relayUrl: cleanUrl,
-        setupUrl: `${cleanUrl}/setup`,
-        installUrl: null,
+        status: 'error',
+        relayUrl: RELAY_URL,
+        oauthConfigured: true,
+        oauthPending: false,
         appConfigured: false,
-        appSlug: null,
+        appSlug: runtime.appSlug,
+        userLogin: auth.login,
+        installUrl: null,
         wsConnected: runtime.connected,
         onlineHostIds: [],
         pendingDeliveries: 0,
         installations: [],
         recentEvents: [],
-        errorCode: res.errorCode,
-        errorMessage:
-          res.errorCode === 'unauthorized'
-            ? 'RELAY_AUTH_TOKEN rejected (HTTP 401)'
-            : `Relay server returned HTTP ${res.status}`,
+        errorMessage: `Relay server returned HTTP ${res.status}`,
       }
     }
     const data = res.data ?? {}
     return {
-      status: data.appConfigured ? 'ready' : 'app_pending',
-      relayUrl: cleanUrl,
-      setupUrl: typeof data.setupUrl === 'string' ? data.setupUrl : `${cleanUrl}/setup`,
-      installUrl: typeof data.installUrl === 'string' ? data.installUrl : null,
+      status: 'ready',
+      relayUrl: RELAY_URL,
+      oauthConfigured: true,
+      oauthPending: false,
       appConfigured: Boolean(data.appConfigured),
       appSlug: typeof data.appSlug === 'string' ? data.appSlug : null,
+      userLogin: auth.login,
+      installUrl: typeof data.installUrl === 'string' ? data.installUrl : null,
       wsConnected: runtime.connected,
       onlineHostIds: Array.isArray(data.onlineHostIds) ? data.onlineHostIds : [],
       pendingDeliveries: Number(data.pendingDeliveries ?? 0),
       installations: Array.isArray(data.installations) ? data.installations : [],
       recentEvents: Array.isArray(data.recentEvents) ? data.recentEvents : [],
-      errorCode: null,
       errorMessage: null,
     }
   } catch (err) {
     return {
       status: 'unreachable',
-      relayUrl: cleanUrl,
-      setupUrl: `${cleanUrl}/setup`,
-      installUrl: null,
+      relayUrl: RELAY_URL,
+      oauthConfigured: false,
+      oauthPending: false,
       appConfigured: false,
-      appSlug: null,
-      wsConnected: runtime.connected,
+      appSlug: runtime.appSlug,
+      userLogin: auth.login,
+      installUrl: null,
+      wsConnected: false,
       onlineHostIds: [],
       pendingDeliveries: 0,
       installations: [],
       recentEvents: [],
-      errorCode: 'unreachable',
       errorMessage: clip(errorMessage(err), 240),
     }
   }
+}
+
+/** @param {string} state @param {string} sessionCode @param {string} locale @param {string | undefined} frame @param {number} attempt */
+function scheduleOAuthPoll(state, sessionCode, locale, frame, attempt) {
+  if (attempt >= OAUTH_POLL_MAX_ATTEMPTS) {
+    stopOAuthPoll()
+    runtime.oauthError = 'GitHub sign-in timed out. Please try again.'
+    void buildConsoleSnapshot().then((snapshot) =>
+      kettu.call('ui.postMessage', { type: 'state', locale, snapshot }, { view: 'status', ...(frame ? { frame } : {}) }).catch(() => {}),
+    )
+    return
+  }
+  runtime.pollTimer = setTimeout(async () => {
+    runtime.pollTimer = null
+    if (!runtime.oauthPending) return
+    try {
+      const res = await kettu.call('network.fetch', `${RELAY_URL}/v1/auth/poll`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ state, sessionCode }),
+        timeoutMs: 10_000,
+      })
+      if (res.status === 200) {
+        const d = JSON.parse(res.body)
+        if (d.status === 'ok' && d.token) {
+          stopOAuthPoll()
+          runtime.oauthError = null
+          await saveStoredAuth({
+            token: String(d.token),
+            githubId: String(d.githubId ?? ''),
+            login: String(d.login ?? 'github-user'),
+          })
+          await startSharedChannel()
+          const snapshot = await buildConsoleSnapshot()
+          await kettu.call('ui.postMessage', { type: 'state', locale, snapshot }, { view: 'status', ...(frame ? { frame } : {}) }).catch(() => {})
+          return
+        }
+        if (d.status === 'denied') {
+          stopOAuthPoll()
+          runtime.oauthError = `Access denied for @${d.login ?? 'unknown'} (not in OWNER_GITHUB_IDS).`
+          const snapshot = await buildConsoleSnapshot()
+          await kettu.call('ui.postMessage', { type: 'state', locale, snapshot }, { view: 'status', ...(frame ? { frame } : {}) }).catch(() => {})
+          return
+        }
+        if (d.status === 'expired') {
+          stopOAuthPoll()
+          runtime.oauthError = 'Login session expired. Please try again.'
+          const snapshot = await buildConsoleSnapshot()
+          await kettu.call('ui.postMessage', { type: 'state', locale, snapshot }, { view: 'status', ...(frame ? { frame } : {}) }).catch(() => {})
+          return
+        }
+      }
+    } catch {
+      // Transient poll hiccup; keep polling until timeout.
+    }
+    scheduleOAuthPoll(state, sessionCode, locale, frame, attempt + 1)
+  }, OAUTH_POLL_INTERVAL_MS)
+}
+
+/** @param {string} locale @param {string | undefined} frame */
+async function beginOAuthLogin(locale, frame) {
+  stopOAuthPoll()
+  runtime.oauthError = null
+  const res = await kettu.call('network.fetch', `${RELAY_URL}/v1/auth/start`, {
+    method: 'POST',
+    timeoutMs: 12_000,
+  })
+  if (res.status < 200 || res.status >= 300) {
+    let errText = `HTTP ${res.status}`
+    try {
+      const parsed = JSON.parse(res.body)
+      if (parsed?.error) errText = String(parsed.error)
+    } catch {
+      // Keep status code fallback.
+    }
+    runtime.oauthError = errText
+    return
+  }
+  const data = JSON.parse(res.body)
+  if (!data?.authorizeUrl || !data?.state || !data?.sessionCode) {
+    runtime.oauthError = 'Invalid OAuth start response from relay.'
+    return
+  }
+  runtime.oauthPending = true
+  await kettu.call('system.open', String(data.authorizeUrl))
+  scheduleOAuthPoll(String(data.state), String(data.sessionCode), locale, frame, 0)
 }
 
 // ============================================================================================
@@ -494,8 +642,8 @@ kettu.on('network.ws.open', async ({ id }) => {
   runtime.connected = true
   runtime.retryDelayMs = MIN_RETRY_MS
   await sendHello().catch((err) => console.warn(`hello failed: ${errorMessage(err)}`))
-  const label = runtime.appSlug ? `${runtime.appSlug}[bot]` : runtime.relayUrl.replace(/^https?:\/\//, '')
-  await reportStatus('connected', 'Shared Relay WS', { id: `shared:${runtime.relayUrl}`, label })
+  const label = runtime.appSlug ? `${runtime.appSlug}[bot]` : RELAY_URL.replace(/^https?:\/\//, '')
+  await reportStatus('connected', 'GitHub OAuth Relay WS', { id: `shared:${RELAY_URL}`, label })
   schedulePing(runtime.generation)
 })
 
@@ -525,7 +673,6 @@ kettu.on('network.ws.message', async ({ id, data }) => {
     commentId: delivery.commentId,
   })
 
-  // On older Kettu hosts without `roles: true`, drop bot messages and non-owner deliveries locally.
   if (!runtime.knowsRoles && (delivery.fromBot || delivery.authorRole !== 'owner')) {
     await kettu
       .call('network.ws.send', {
@@ -607,39 +754,32 @@ kettu.on('network.ws.close', ({ id, reason }) => {
 
 kettu.on('network.ws.error', ({ id, message }) => {
   if (id !== runtime.socketId) return
-  console.warn(`Relay WS error (${runtime.relayUrl}): ${message}`)
+  console.warn(`Relay WS error (${RELAY_URL}): ${message}`)
 })
 
 // ============================================================================================
-// Shared Bot channel lifecycle (one connection serves all Bots)
+// Shared Bot channel lifecycle
 // ============================================================================================
 
 kettu.on('botChannel.test', async ({ channel }) => {
   if (channel !== CHANNEL_ID) return undefined
+  const auth = await readStoredAuth()
+  if (!auth) {
+    return { ok: false, error: 'Open GitHub Relay Console and click Sign in with GitHub first.' }
+  }
   try {
-    const settings = await readSharedSettings()
-    const relayUrl = normalizeRelayUrl(settings.rawUrl)
-    if (!settings.relayToken) {
-      return { ok: false, error: 'Enter RELAY_AUTH_TOKEN once in plugin settings.' }
-    }
-    const res = await fetchRelayState(relayUrl, settings.relayToken)
+    const res = await fetchRelayState(auth.token)
     if (!res.ok) {
       return {
         ok: false,
-        error:
-          res.errorCode === 'unauthorized'
-            ? 'Relay server rejected RELAY_AUTH_TOKEN (HTTP 401).'
-            : `Relay server check failed (HTTP ${res.status}).`,
+        error: res.errorCode === 'unauthorized' ? 'Session expired — sign in with GitHub again.' : `Relay returned HTTP ${res.status}.`,
       }
     }
-    const slug = typeof res.data?.appSlug === 'string' && res.data.appSlug ? res.data.appSlug : ''
+    const slug = typeof res.data?.appSlug === 'string' && res.data.appSlug ? res.data.appSlug : 'github-relay'
     const reposCount = Array.isArray(res.data?.installations)
       ? res.data.installations.reduce((n, item) => n + (Array.isArray(item.repositories) ? item.repositories.length : 0), 0)
       : 0
-    return {
-      ok: true,
-      label: slug ? `${slug}[bot] · ${reposCount} repo(s)` : `${relayUrl.replace(/^https?:\/\//, '')} · ${reposCount} repo(s)`,
-    }
+    return { ok: true, label: `${slug}[bot] · @${auth.login} · ${reposCount} repo(s)` }
   } catch (err) {
     return { ok: false, error: errorMessage(err) }
   }
@@ -652,6 +792,7 @@ kettu.on('botChannel.start', async ({ channel }) => {
 
 kettu.on('botChannel.stop', async ({ channel }) => {
   if (channel !== CHANNEL_ID) return
+  stopOAuthPoll()
   runtime.running = false
   runtime.generation++
   clearTimers()
@@ -661,7 +802,6 @@ kettu.on('botChannel.stop', async ({ channel }) => {
 
 kettu.on('botChannel.reply', async (event) => {
   if (event.channel !== CHANNEL_ID) return
-  // Never leak Kettu internal notices to public GitHub threads.
   if (event.payload.status === 'waiting_user' || event.payload.status === 'failed') return
   if (!runtime.socketId || !runtime.connected) return
 
@@ -720,7 +860,25 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
     return
   }
 
-  if (action === 'reconnect') {
+  if (action === 'login') {
+    await beginOAuthLogin(locale, frame)
+  } else if (action === 'logout') {
+    stopOAuthPoll()
+    const auth = await readStoredAuth()
+    if (auth) {
+      await kettu.call('network.fetch', `${RELAY_URL}/v1/auth/logout`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${auth.token}` },
+        timeoutMs: 8_000,
+      }).catch(() => {})
+    }
+    await clearStoredAuth()
+    runtime.running = false
+    runtime.generation++
+    clearTimers()
+    await closeSocket()
+    await reportStatus('off', null)
+  } else if (action === 'reconnect') {
     await startSharedChannel()
   }
 
@@ -736,80 +894,88 @@ kettu.on('view.data', async (request) => {
   if (request.view !== 'status-detail') return undefined
   const isZh = isZhLocale(request.locale)
   const snap = await buildConsoleSnapshot()
+  const repos = snap.installations.flatMap((item) => (Array.isArray(item.repositories) ? item.repositories : []))
 
-  const titleMap = {
-    unconfigured: isZh ? 'GitHub 中转 Bot（待完成一次配置）' : 'GitHub Relay Bot (Setup required)',
-    unauthorized: isZh ? '鉴权失败（HTTP 401）' : 'Authentication failed (HTTP 401)',
-    unreachable: isZh ? '无法连接中转服务' : 'Relay server unreachable',
-    error: isZh ? '中转服务异常' : 'Relay server error',
-    app_pending: isZh ? '中转在线 · 待创建 GitHub App' : 'Relay online · GitHub App pending',
-    ready: isZh ? 'GitHub 共享中转已就绪' : 'GitHub shared relay ready',
+  if (snap.status === 'signed_out') {
+    return {
+      title: isZh ? '未登录 GitHub' : 'Sign in with GitHub',
+      subtitle: isZh ? '点下方按钮登录一次，无需填写任何地址或 Token' : 'Sign in once — no URL or token entry required',
+      icon: /** @type {'globe'} */ ('globe'),
+      fields: [
+        { label: isZh ? '中转服务' : 'Relay', value: RELAY_URL, mono: true },
+        { label: isZh ? '登录状态' : 'Status', value: snap.oauthPending ? (isZh ? '等待浏览器授权…' : 'Waiting for browser…') : (isZh ? '未登录' : 'Signed out') },
+      ],
+      body: [
+        snap.errorMessage ? `> ${snap.errorMessage}\n` : '',
+        isZh
+          ? '点击「用 GitHub 登录」完成一次授权后，即可直接管理仓库并让所有 Bot 共享实时 GitHub 监听。'
+          : 'Click "Sign in with GitHub" once to manage repos and share real-time GitHub events across all Bots.',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+      actions: [
+        { id: 'login', label: isZh ? '用 GitHub 登录' : 'Sign in with GitHub', icon: 'globe', primary: true },
+        { id: 'refresh', label: isZh ? '刷新状态' : 'Refresh', icon: 'reload' },
+      ],
+    }
   }
 
-  const repos = snap.installations.flatMap((item) => (Array.isArray(item.repositories) ? item.repositories : []))
-  const body =
-    snap.status === 'unconfigured'
-      ? isZh
-        ? [
-            '### 只需配一次，所有 Bot 直接共享（Orca 同款体验）',
-            '',
-            '1. 在本插件设置中填一次 **中转服务地址** 与 **RELAY_AUTH_TOKEN**。',
-            '2. 在 GitHub 安装 / 增删要监听的仓库（不用在每个 Bot 里重复填地址和 Token）。',
-            '3. 在任意 Bot 的 **设置 › 入口** 开启 GitHub 渠道即可接收实时事件。',
-          ].join('\n')
-        : [
-            '### Configure once, share across all Bots (Orca-style)',
-            '',
-            '1. Enter your **Relay Server URL** and **RELAY_AUTH_TOKEN** once in plugin settings.',
-            '2. Install the GitHub App on GitHub and pick the repositories to watch.',
-            "3. Enable the GitHub channel under any Bot's **Settings › Entries** — zero repeated URL/Token entry.",
-          ].join('\n')
-      : [
-          snap.errorMessage ? `> ${snap.errorMessage}` : '',
-          snap.installUrl
-            ? isZh
-              ? `- 在 GitHub 安装 / 增删仓库：${snap.installUrl}`
-              : `- Manage GitHub App repos: ${snap.installUrl}`
-            : '',
-          repos.length > 0
-            ? isZh
-              ? `- 已授权仓库（${repos.length}）：${repos.slice(0, 12).join(', ')}${repos.length > 12 ? ' …' : ''}`
-              : `- Authorized repos (${repos.length}): ${repos.slice(0, 12).join(', ')}${repos.length > 12 ? ' …' : ''}`
-            : '',
-          isZh
-            ? `- 最近事件数：${snap.recentEvents.length} · 离线待补发：${snap.pendingDeliveries}`
-            : `- Recent events: ${snap.recentEvents.length} · Queued offline: ${snap.pendingDeliveries}`,
-        ]
-          .filter(Boolean)
-          .join('\n')
+  if (snap.status === 'oauth_missing') {
+    return {
+      title: isZh ? '服务端尚未启用 GitHub OAuth 登录' : 'GitHub OAuth not configured on server',
+      subtitle: RELAY_URL,
+      icon: /** @type {'alert'} */ ('alert'),
+      fields: [{ label: isZh ? '中转服务' : 'Relay', value: RELAY_URL, mono: true }],
+      body: isZh
+        ? '请在 Sealos 环境变量补充 `GITHUB_APP_CLIENT_ID` 与 `GITHUB_APP_CLIENT_SECRET` 后重启。'
+        : 'Set `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET` on the relay server and restart.',
+      actions: [{ id: 'refresh', label: isZh ? '刷新状态' : 'Refresh', icon: 'reload', primary: true }],
+    }
+  }
 
   return {
-    title: titleMap[/** @type {keyof typeof titleMap} */ (snap.status)] ?? titleMap.unconfigured,
-    subtitle: snap.relayUrl || (isZh ? '仅连接你自建的 Sealos / Docker 中转' : 'Connects only to your self-hosted Sealos / Docker relay'),
-    icon: /** @type {'check' | 'alert' | 'globe'} */ (
-      snap.status === 'ready' ? 'check' : snap.status === 'unauthorized' || snap.status === 'unreachable' || snap.status === 'error' ? 'alert' : 'globe'
-    ),
+    title: snap.status === 'ready' ? (isZh ? `已登录 @${snap.userLogin}` : `Signed in as @${snap.userLogin}`) : isZh ? '中转服务异常' : 'Relay error',
+    subtitle: RELAY_URL,
+    icon: /** @type {'check' | 'alert'} */ (snap.status === 'ready' ? 'check' : 'alert'),
     fields: [
-      { label: isZh ? '中转地址' : 'Relay URL', value: snap.relayUrl || '—', mono: true },
+      { label: isZh ? '中转服务' : 'Relay', value: RELAY_URL, mono: true },
       { label: isZh ? '长连接状态' : 'WebSocket', value: snap.wsConnected ? (isZh ? '在线' : 'Online') : (isZh ? '未连接' : 'Offline') },
       { label: isZh ? '已授权仓库' : 'Repos', value: String(repos.length) },
       { label: isZh ? '离线队列' : 'Queued', value: String(snap.pendingDeliveries) },
     ],
-    body,
+    body: [
+      snap.errorMessage ? `> ${snap.errorMessage}` : '',
+      snap.installUrl ? (isZh ? `- 安装/管理仓库：${snap.installUrl}` : `- Manage repos: ${snap.installUrl}`) : '',
+      repos.length > 0 ? (isZh ? `- 已授权仓库：${repos.slice(0, 12).join(', ')}` : `- Authorized repos: ${repos.slice(0, 12).join(', ')}`) : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
     actions: [
-      {
-        id: 'refresh',
-        label: isZh ? '刷新状态' : 'Refresh',
-        icon: 'reload',
-        primary: true,
-      },
+      { id: 'refresh', label: isZh ? '刷新状态' : 'Refresh', icon: 'reload', primary: true },
+      { id: 'logout', label: isZh ? '退出登录' : 'Sign out', icon: 'close' },
     ],
   }
 })
 
 kettu.on('view.action', async ({ action, locale }) => {
+  if (action === 'login') {
+    await beginOAuthLogin(locale, undefined)
+    return {
+      notice: isZhLocale(locale) ? '已在浏览器打开 GitHub 登录页' : 'Opened GitHub sign-in in browser',
+    }
+  }
+  if (action === 'logout') {
+    stopOAuthPoll()
+    await clearStoredAuth()
+    runtime.running = false
+    runtime.generation++
+    clearTimers()
+    await closeSocket()
+    await reportStatus('off', null)
+    return { notice: isZhLocale(locale) ? '已退出登录' : 'Signed out' }
+  }
   if (action === 'refresh') {
-    return { notice: isZhLocale(locale) ? '已刷新中转状态' : 'Refreshed relay status' }
+    return { notice: isZhLocale(locale) ? '已刷新状态' : 'Refreshed status' }
   }
   return { error: `Unknown action "${action}"` }
 })

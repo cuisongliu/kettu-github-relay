@@ -20,11 +20,13 @@
       background: var(--bg-surface, #ffffff);
       border: 1px solid var(--border-default, #e4e4e7);
       border-radius: 12px;
-      padding: 16px;
+      padding: 18px;
     }
+    .hero { text-align: center; padding: 28px 20px; }
     .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
     .title { font-size: 16px; font-weight: 600; margin: 0; display: flex; align-items: center; gap: 8px; }
-    .sub { color: var(--text-secondary, #52525b); font-size: 12px; margin: 4px 0 0; }
+    .hero .title { justify-content: center; font-size: 18px; }
+    .sub { color: var(--text-secondary, #52525b); font-size: 12px; margin: 6px 0 0; }
     .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--text-secondary, #a1a1aa); display: inline-block; }
     .dot.ok { background: var(--success, #16a34a); }
     .dot.warn { background: var(--warning, #d97706); }
@@ -35,7 +37,7 @@
       background: var(--bg-surface, #fff);
       color: var(--text-primary, #18181b);
       border-radius: 8px;
-      padding: 6px 12px;
+      padding: 7px 14px;
       font-size: 12px;
       font-weight: 500;
       cursor: pointer;
@@ -48,11 +50,7 @@
     button:disabled { opacity: 0.55; cursor: wait; }
     .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
     @media (max-width: 600px) { .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-    .metric {
-      background: var(--bg-subtle, #f4f4f5);
-      border-radius: 8px;
-      padding: 10px 12px;
-    }
+    .metric { background: var(--bg-subtle, #f4f4f5); border-radius: 8px; padding: 10px 12px; }
     .metric-label { color: var(--text-secondary, #52525b); font-size: 11px; }
     .metric-val { font-size: 18px; font-weight: 600; margin-top: 2px; }
     .alert {
@@ -62,7 +60,6 @@
       padding: 12px;
       font-size: 12px;
     }
-    .steps { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; }
     .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
     .chip {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -78,6 +75,7 @@
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
     .empty { color: var(--text-secondary, #71717a); font-size: 12px; padding: 8px 0; }
     h2 { font-size: 13px; margin: 0 0 6px; }
+    code { background: var(--bg-subtle, #f4f4f5); padding: 1px 5px; border-radius: 4px; font-size: 11px; }
   </style>
 </head>
 <body>
@@ -88,85 +86,67 @@
     let loading = true
     let snapshot = null
 
-    function isZh() {
-      return String(currentLocale || '').toLowerCase().startsWith('zh')
-    }
-
-    function t(zh, en) {
-      return isZh() ? zh : en
-    }
-
-    function esc(s) {
-      return String(s ?? '')
+    const isZh = () => String(currentLocale || '').toLowerCase().startsWith('zh')
+    const t = (zh, en) => (isZh() ? zh : en)
+    const esc = (s) =>
+      String(s ?? '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
         .replace(/>/g, '&gt;')
         .replace(/"/g, '&quot;')
-    }
 
-    function requestLoad() {
-      loading = true
-      render()
-      if (typeof kettu !== 'undefined') {
-        kettu.postMessage({ type: 'load' })
-      }
-    }
-
-    function openExternal(url) {
-      if (typeof kettu !== 'undefined' && url) {
-        kettu.postMessage({ type: 'openUrl', url })
-      }
-    }
-
-    function statusMeta(snap) {
-      if (!snap || snap.status === 'unconfigured') {
-        return { dot: 'warn', text: t('只需配一次中转地址和 Token', 'One-time relay setup needed') }
-      }
-      if (snap.status === 'ready') {
-        return { dot: 'ok', text: t('GitHub 中转已就绪', 'GitHub Relay ready') }
-      }
-      if (snap.status === 'app_pending') {
-        return { dot: 'warn', text: t('中转在线 · 待创建 GitHub App', 'Relay online · App pending') }
-      }
-      if (snap.status === 'unauthorized') {
-        return { dot: 'err', text: t('RELAY_AUTH_TOKEN 鉴权失败 (401)', 'RELAY_AUTH_TOKEN rejected (401)') }
-      }
-      if (snap.status === 'unreachable') {
-        return { dot: 'err', text: t('无法连接中转服务', 'Relay server unreachable') }
-      }
-      return { dot: 'err', text: t('中转服务异常', 'Relay error') }
+    function send(msg) {
+      if (typeof kettu !== 'undefined') kettu.postMessage(msg)
     }
 
     function render() {
       if (loading && !snapshot) {
-        app.innerHTML = `<div class="card"><div class="sub">${t('正在加载中转状态…', 'Loading relay status…')}</div></div>`
+        app.innerHTML = `<div class="card"><div class="sub">${t('正在加载…', 'Loading…')}</div></div>`
         return
       }
-      const snap = snapshot || { status: 'unconfigured', activeConnections: 0, onlineHostIds: [], pendingDeliveries: 0, installations: [], recentEvents: [] }
-      const meta = statusMeta(snap)
-      const repos = (snap.installations || []).flatMap((item) => item.repositories || [])
-
+      const snap = snapshot || { status: 'signed_out', installations: [], recentEvents: [], onlineHostIds: [], pendingDeliveries: 0 }
       const alertHtml = snap.errorMessage
-        ? `<div class="alert"><strong>${t('连接异常：', 'Connection error: ')}</strong>${esc(snap.errorMessage)}</div>`
+        ? `<div class="alert">${esc(snap.errorMessage)}</div>`
         : ''
 
-      const wizardHtml =
-        snap.status === 'unconfigured' || snap.status === 'app_pending'
-          ? `<div class="card">
-              <h2>${t('Orca 同款体验：全局配一次，安装时直接选仓库', 'Orca-style flow: configure once, pick repos on GitHub')}</h2>
-              <ol class="steps">
-                <li>${t('在本插件设置页<strong>只填一次</strong>中转服务地址和 <code>RELAY_AUTH_TOKEN</code>。', 'Enter your <strong>Relay URL</strong> and <code>RELAY_AUTH_TOKEN</code> <strong>once</strong> in plugin settings.')}</li>
-                <li>${t('点击「在 GitHub 安装 / 选仓库」，直接勾选要接入的组织和仓库。', 'Click "Install / Manage Repos on GitHub" and select the repos you want.')}</li>
-                <li>${t('去任意 Bot 的 <strong>设置 › 入口</strong> 打开 GitHub 开关即可，无需再填地址和 Token。', 'Enable GitHub under any Bot\'s <strong>Settings › Entries</strong> — no repeated URL/Token entry.')}</li>
-              </ol>
-            </div>`
-          : ''
+      if (snap.status === 'signed_out' || snap.status === 'oauth_missing' || snap.status === 'unreachable') {
+        const missing = snap.status === 'oauth_missing'
+        const down = snap.status === 'unreachable'
+        app.innerHTML = `
+          <div class="card hero">
+            <h1 class="title"><span class="dot ${down ? 'err' : 'warn'}"></span>${
+              down
+                ? t('暂时无法连接中转服务', 'Relay server unreachable')
+                : missing
+                  ? t('服务端尚未开启 GitHub 登录', 'GitHub OAuth not enabled yet')
+                  : t('GitHub 共享中转', 'GitHub Relay')
+            }</h1>
+            <p class="sub">${
+              down
+                ? esc(snap.relayUrl || '')
+                : missing
+                  ? t('请在 Sealos 环境变量补充 GITHUB_APP_CLIENT_ID 与 GITHUB_APP_CLIENT_SECRET 后重启。', 'Set GITHUB_APP_CLIENT_ID and GITHUB_APP_CLIENT_SECRET on Sealos and restart.')
+                  : t('无需填写地址或 Token，登录一次 GitHub 即可让所有 Bot 共享实时监听。', 'Sign in once with GitHub — no manual URL or token entry required.')
+            }</p>
+            <div class="actions" style="justify-content:center; margin-top:16px">
+              ${!missing && !down ? `<button class="primary" id="btn-login" ${snap.oauthPending ? 'disabled' : ''}>${snap.oauthPending ? t('等待浏览器授权…', 'Waiting for browser…') : t('用 GitHub 登录', 'Sign in with GitHub')}</button>` : ''}
+              <button id="btn-refresh">${t('刷新', 'Refresh')}</button>
+            </div>
+          </div>
+          ${alertHtml}
+        `
+        const loginBtn = document.getElementById('btn-login')
+        if (loginBtn) loginBtn.onclick = () => send({ type: 'login' })
+        const refreshBtn = document.getElementById('btn-refresh')
+        if (refreshBtn) refreshBtn.onclick = () => { loading = true; render(); send({ type: 'load' }) }
+        return
+      }
 
+      const repos = (snap.installations || []).flatMap((item) => item.repositories || [])
       const reposHtml =
         repos.length > 0
           ? `<div class="chips">${repos.map((r) => `<span class="chip">${esc(r)}</span>`).join('')}</div>`
-          : `<div class="empty">${t('暂未检测到已安装的仓库。', 'No installed repositories detected yet.')}</div>`
-
+          : `<div class="empty">${t('暂未检测到已安装的仓库。点击上方按钮在 GitHub 选择仓库。', 'No installed repositories yet. Click the button above to select repos on GitHub.')}</div>`
       const events = snap.recentEvents || []
       const eventsHtml =
         events.length > 0
@@ -187,14 +167,14 @@
         <div class="card">
           <div class="row">
             <div>
-              <h1 class="title"><span class="dot ${meta.dot}"></span>${meta.text}</h1>
-              <p class="sub">${esc(snap.relayUrl || t('仅连接你自建的 Sealos / Docker 中转，不经过 Kettu 云端', 'Connects only to your self-hosted Sealos / Docker relay'))}</p>
+              <h1 class="title"><span class="dot ok"></span>${t('已登录', 'Signed in')} @${esc(snap.userLogin || '')}</h1>
+              <p class="sub">${esc(snap.relayUrl || '')}</p>
             </div>
             <div class="actions">
               ${snap.installUrl ? `<button class="primary" id="btn-install">${t('在 GitHub 安装 / 选仓库', 'Install / Manage Repos')}</button>` : ''}
-              ${snap.setupUrl && !snap.appConfigured ? `<button id="btn-setup">${t('一键建 App (/setup)', 'Create App (/setup)')}</button>` : ''}
-              <button id="btn-reconnect" ${loading ? 'disabled' : ''}>${t('重连', 'Reconnect')}</button>
-              <button id="btn-refresh" ${loading ? 'disabled' : ''}>${t('刷新', 'Refresh')}</button>
+              <button id="btn-reconnect">${t('重连', 'Reconnect')}</button>
+              <button id="btn-refresh">${t('刷新', 'Refresh')}</button>
+              <button id="btn-logout">${t('退出登录', 'Sign out')}</button>
             </div>
           </div>
           <div class="metrics">
@@ -205,7 +185,6 @@
           </div>
         </div>
         ${alertHtml}
-        ${wizardHtml}
         <div class="card">
           <h2>${t('已安装 GitHub App 的仓库', 'Installed Repositories')}</h2>
           ${reposHtml}
@@ -216,14 +195,14 @@
         </div>
       `
 
-      const btnRefresh = document.getElementById('btn-refresh')
-      if (btnRefresh) btnRefresh.onclick = requestLoad
-      const btnReconnect = document.getElementById('btn-reconnect')
-      if (btnReconnect) btnReconnect.onclick = () => { loading = true; render(); if (typeof kettu !== 'undefined') kettu.postMessage({ type: 'reconnect' }) }
-      const btnSetup = document.getElementById('btn-setup')
-      if (btnSetup && snap.setupUrl) btnSetup.onclick = () => openExternal(snap.setupUrl)
       const btnInstall = document.getElementById('btn-install')
-      if (btnInstall && snap.installUrl) btnInstall.onclick = () => openExternal(snap.installUrl)
+      if (btnInstall && snap.installUrl) btnInstall.onclick = () => send({ type: 'openUrl', url: snap.installUrl })
+      const btnReconnect = document.getElementById('btn-reconnect')
+      if (btnReconnect) btnReconnect.onclick = () => { loading = true; render(); send({ type: 'reconnect' }) }
+      const btnRefresh = document.getElementById('btn-refresh')
+      if (btnRefresh) btnRefresh.onclick = () => { loading = true; render(); send({ type: 'load' }) }
+      const btnLogout = document.getElementById('btn-logout')
+      if (btnLogout) btnLogout.onclick = () => { loading = true; render(); send({ type: 'logout' }) }
     }
 
     if (typeof kettu !== 'undefined') {
@@ -235,12 +214,9 @@
           render()
         }
       })
-      kettu.onLocale((loc) => {
-        currentLocale = loc
-        render()
-      })
+      kettu.onLocale((loc) => { currentLocale = loc; render() })
       kettu.onTheme(() => render())
-      requestLoad()
+      send({ type: 'load' })
     } else {
       loading = false
       render()

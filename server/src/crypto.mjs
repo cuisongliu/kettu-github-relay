@@ -53,6 +53,16 @@ export function verifySetupAuth(authHeader, expectedToken) {
   return timingSafeEqualString(password, expectedToken)
 }
 
+/** @param {string} value */
+export function sha256Hex(value) {
+  return crypto.createHash('sha256').update(value, 'utf8').digest('hex')
+}
+
+/** @param {number} [bytes] */
+export function randomToken(bytes = 32) {
+  return crypto.randomBytes(bytes).toString('base64url')
+}
+
 /**
  * Verifies GitHub's `X-Hub-Signature-256` webhook signature using Node.js HMAC-SHA256.
  * @param {Buffer | string} rawBody

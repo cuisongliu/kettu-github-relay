@@ -304,3 +304,137 @@ export async function addAppEyesReaction({ appId, privateKeyPem, installationId,
     throw new Error(`GitHub eyes reaction failed (${repo}#${number}, HTTP ${res.status}).`)
   }
 }
+
+/**
+ * Exchanges a GitHub OAuth authorization code for a short-lived user access token.
+ * @param {{ clientId: string; clientSecret: string; code: string; redirectUri: string; oauthBase?: string }} params
+ */
+export async function exchangeOAuthCode({ clientId, clientSecret, code, redirectUri, oauthBase = 'https://github.com' }) {
+  const base = String(oauthBase).replace(/\/+$/, '')
+  const res = await fetch(`${base}/login/oauth/access_token`, {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'content-type': 'application/json',
+      'user-agent': USER_AGENT,
+    },
+    body: JSON.stringify({
+      client_id: clientId,
+      client_secret: clientSecret,
+      code,
+      redirect_uri: redirectUri,
+    }),
+  })
+  if (!res.ok) {
+    throw new Error(`GitHub OAuth token exchange failed (HTTP ${res.status}).`)
+  }
+  const data = await res.json()
+  if (!data.access_token) {
+    throw new Error(data.error_description || data.error || 'GitHub OAuth returned no access_token.')
+  }
+  return String(data.access_token)
+}
+
+/**
+ * Fetches the authenticated GitHub user's immutable numeric id and login.
+ * @param {{ accessToken: string; apiBase?: string }} params
+ */
+export async function fetchGitHubUser({ accessToken, apiBase }) {
+  const base = normalizeApiBase(apiBase)
+  const res = await fetch(`${base}/user`, {
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      accept: 'application/vnd.github+json',
+      'x-github-api-version': API_VERSION,
+      'user-agent': USER_AGENT,
+    },
+  })
+  if (!res.ok) {
+    throw new Error(`Failed to fetch GitHub user profile (HTTP ${res.status}).`)
+  }
+  const data = await res.json()
+  if (data.id === undefined || !data.login) {
+    throw new Error('GitHub user response missing id or login.')
+  }
+  return { id: String(data.id), login: String(data.login) }
+}
+
+/**
+ * Lists the GitHub App installations and repositories accessible to a specific user's OAuth token.
+ * Enforces true multi-tenant isolation so users only receive events for repos they can access.
+ * @param {{ accessToken: string; apiBase?: string }} params
+ */
+export async function listUserAccessibleRepos({ accessToken, apiBase }) {
+  const base = normalizeApiBase(apiBase)
+  const instRes = await fetch(`${base}/user/installations?per_page=100`, {
+    headers: {
+      authorization: `Bearer ${accessToken}`,
+      accept: 'application/vnd.github+json',
+      'x-github-api-version': API_VERSION,
+      'user-agent': USER_AGENT,
+    },
+  })
+  if (!instRes.ok) {
+    return { installationIds: [], repos: [] }
+  }
+  const instData = await instRes.json()
+  const installations = Array.isArray(instData.installations) ? instData.installations : []
+  /** @type {number[]} */
+  const installationIds = []
+  /** @type {string[]} */
+  const repos = []
+
+  for (const inst of installations) {
+    const id = Number(inst?.id ?? 0)
+    if (!Number.isFinite(id) || id <= 0) continue
+    installationIds.push(id)
+    try {
+      const reposRes = await fetch(`${base}/user/installations/${id}/repositories?per_page=100`, {
+        headers: {
+          authorization: `Bearer ${accessToken}`,
+          accept: 'application/vnd.github+json',
+          'x-github-api-version': API_VERSION,
+          'user-agent': USER_AGENT,
+        },
+      })
+      if (!reposRes.ok) continue
+      const reposData = await reposRes.json()
+      for (const r of reposData.repositories ?? []) {
+        if (typeof r?.full_name === 'string' && r.full_name.trim()) {
+          repos.push(r.full_name.trim().toLowerCase())
+        }
+      }
+    } catch {
+      // Skip inaccessible installation repositories.
+    }
+  }
+  return {
+    installationIds: [...new Set(installationIds)],
+    repos: [...new Set(repos)],
+  }
+}
+
+/** @param {{ ok: boolean; title: string; detail: string }} params */
+export function renderOAuthResultHtml({ ok, title, detail }) {
+  const accent = ok ? '#16a34a' : '#dc2626'
+  return `<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>${escapeHtml(title)}</title>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 520px; margin: 72px auto; padding: 0 20px; color: #18181b; line-height: 1.6; }
+    .card { border: 1px solid #e4e4e7; border-radius: 14px; padding: 28px; background: #fff; text-align: center; }
+    h1 { font-size: 20px; margin: 0 0 8px; color: ${accent}; }
+    p { color: #52525b; font-size: 14px; margin: 0; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h1>${escapeHtml(title)}</h1>
+    <p>${escapeHtml(detail)}</p>
+  </div>
+</body>
+</html>`
+}
