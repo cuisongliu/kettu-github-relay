@@ -120,7 +120,7 @@
 
     function statusMeta(snap) {
       if (!snap || snap.status === 'unconfigured') {
-        return { dot: 'warn', text: t('待配置中转服务地址', 'Relay server not configured') }
+        return { dot: 'warn', text: t('只需配一次中转地址和 Token', 'One-time relay setup needed') }
       }
       if (snap.status === 'ready') {
         return { dot: 'ok', text: t('GitHub 中转已就绪', 'GitHub Relay ready') }
@@ -153,11 +153,11 @@
       const wizardHtml =
         snap.status === 'unconfigured' || snap.status === 'app_pending'
           ? `<div class="card">
-              <h2>${t('3 步完成接入（比手动建 PAT 简单得多）', '3-step setup (no manual PAT required)')}</h2>
+              <h2>${t('Orca 同款体验：全局配一次，安装时直接选仓库', 'Orca-style flow: configure once, pick repos on GitHub')}</h2>
               <ol class="steps">
-                <li>${t('在 Sealos App Launchpad 部署仓库内的 <code>server/</code> 镜像，设置 <code>RELAY_AUTH_TOKEN</code> 并开启公网域名。', 'Deploy the <code>server/</code> image on Sealos App Launchpad with <code>RELAY_AUTH_TOKEN</code> and a public HTTPS domain.')}</li>
-                <li>${t('在插件设置填入 <strong>中转服务地址</strong> 与 <strong>RELAY_AUTH_TOKEN</strong>，然后打开 <code>/setup</code> 一键创建 GitHub App。', 'Fill <strong>Relay URL</strong> and <strong>RELAY_AUTH_TOKEN</strong> in plugin settings, then open <code>/setup</code> to create your GitHub App.')}</li>
-                <li>${t('在 Bot 的 <strong>设置 › 入口 › 添加外部渠道 › GitHub（自建中转）</strong> 启动连接。', 'Add <strong>GitHub (Relay)</strong> under your Bot\'s <strong>Settings › Entries</strong>.')}</li>
+                <li>${t('在本插件设置页<strong>只填一次</strong>中转服务地址和 <code>RELAY_AUTH_TOKEN</code>。', 'Enter your <strong>Relay URL</strong> and <code>RELAY_AUTH_TOKEN</code> <strong>once</strong> in plugin settings.')}</li>
+                <li>${t('点击「在 GitHub 安装 / 选仓库」，直接勾选要接入的组织和仓库。', 'Click "Install / Manage Repos on GitHub" and select the repos you want.')}</li>
+                <li>${t('去任意 Bot 的 <strong>设置 › 入口</strong> 打开 GitHub 开关即可，无需再填地址和 Token。', 'Enable GitHub under any Bot\'s <strong>Settings › Entries</strong> — no repeated URL/Token entry.')}</li>
               </ol>
             </div>`
           : ''
@@ -191,13 +191,14 @@
               <p class="sub">${esc(snap.relayUrl || t('仅连接你自建的 Sealos / Docker 中转，不经过 Kettu 云端', 'Connects only to your self-hosted Sealos / Docker relay'))}</p>
             </div>
             <div class="actions">
-              ${snap.setupUrl ? `<button id="btn-setup">${t('一键建 App (/setup)', 'Create App (/setup)')}</button>` : ''}
-              ${snap.installUrl ? `<button id="btn-install">${t('安装/管理仓库', 'Manage Repos')}</button>` : ''}
-              <button class="primary" id="btn-refresh" ${loading ? 'disabled' : ''}>${t('刷新', 'Refresh')}</button>
+              ${snap.installUrl ? `<button class="primary" id="btn-install">${t('在 GitHub 安装 / 选仓库', 'Install / Manage Repos')}</button>` : ''}
+              ${snap.setupUrl && !snap.appConfigured ? `<button id="btn-setup">${t('一键建 App (/setup)', 'Create App (/setup)')}</button>` : ''}
+              <button id="btn-reconnect" ${loading ? 'disabled' : ''}>${t('重连', 'Reconnect')}</button>
+              <button id="btn-refresh" ${loading ? 'disabled' : ''}>${t('刷新', 'Refresh')}</button>
             </div>
           </div>
           <div class="metrics">
-            <div class="metric"><div class="metric-label">${t('本机活跃连接', 'Active Bots')}</div><div class="metric-val">${esc(snap.activeConnections)}</div></div>
+            <div class="metric"><div class="metric-label">${t('本机长连接', 'Local WS')}</div><div class="metric-val">${snap.wsConnected ? t('在线', 'On') : t('离线', 'Off')}</div></div>
             <div class="metric"><div class="metric-label">${t('在线主机', 'Online Hosts')}</div><div class="metric-val">${esc((snap.onlineHostIds || []).length)}</div></div>
             <div class="metric"><div class="metric-label">${t('已授权仓库', 'Repos')}</div><div class="metric-val">${esc(repos.length)}</div></div>
             <div class="metric"><div class="metric-label">${t('离线待补发', 'Queued')}</div><div class="metric-val">${esc(snap.pendingDeliveries)}</div></div>
@@ -217,6 +218,8 @@
 
       const btnRefresh = document.getElementById('btn-refresh')
       if (btnRefresh) btnRefresh.onclick = requestLoad
+      const btnReconnect = document.getElementById('btn-reconnect')
+      if (btnReconnect) btnReconnect.onclick = () => { loading = true; render(); if (typeof kettu !== 'undefined') kettu.postMessage({ type: 'reconnect' }) }
       const btnSetup = document.getElementById('btn-setup')
       if (btnSetup && snap.setupUrl) btnSetup.onclick = () => openExternal(snap.setupUrl)
       const btnInstall = document.getElementById('btn-install')
