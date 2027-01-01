@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.5.0 - 2027-01-01
+
+- **Restored Kettu native "Who may ask" roles and "Agent & model" override controls** by using per-Bot `connection` mode with zero URL/Token fields (only an optional `repos` override that defaults to the console selection).
+- All Bots continue sharing the single GitHub OAuth session and outbound WebSocket.
+
 ## 0.4.0 - 2027-01-01
 
 - Added **org-grouped repository selector**: clearly lists every authorized organization and repository after sign-in with search, per-org select-all/clear, individual checkboxes, and **Watch all**.
