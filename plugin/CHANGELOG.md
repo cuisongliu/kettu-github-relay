@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.3 - 2027-01-01
+
+- Defaulted repository `README.md` to Simplified Chinese (moved English to `README.en.md`), and defaulted console UI & missing-locale fallback to `zh-CN`.
+- Put direct GitHub URL install for Kettu Agent first in installation docs, alongside the latest Release `.zip` download link.
+- Enhanced `plugin-release.yml` so manual `workflow_dispatch` with a `version` input automatically updates `plugin.json`, `main.js` header, and bilingual changelogs, tags `v<version>`, and publishes Chinese Release notes by default; added `scripts/release.sh`.
+
 ## 0.7.2 - 2027-01-01
 
 - Switched relay endpoint and network permission to the US-West Sealos deployment (`https://regokokhxkvd.usw-1.sealos.app`) for reliable GitHub webhook delivery.

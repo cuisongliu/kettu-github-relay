@@ -4,11 +4,11 @@ Clean install, Orca-style GitHub OAuth sign-in, **per-Bot independent repository
 
 ## Install (no clone needed)
 
-1. Download **`github-relay-bot.zip`** from the [latest GitHub Release](https://github.com/cuisongliu/kettu-github-relay/releases/latest/download/github-relay-bot.zip).
-2. In Kettu, open **Marketplace › Add › From a folder or file…** and pick the `.zip` file.
-3. Review permissions (`bots.bridge`, `network:regokokhxkvd.usw-1.sealos.app`, `system.open`) and click **Install**.
-
-*(You can also ask a Kettu Agent to install directly from `https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin`.)*
+1. **Send the GitHub link directly to a Kettu Agent (latest version)**:
+   ```text
+   Install the latest GitHub Relay Bot plugin: https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
+   ```
+2. **Or download the `.zip`**: grab **`github-relay-bot.zip`** from the [latest GitHub Release](https://github.com/cuisongliu/kettu-github-relay/releases/latest/download/github-relay-bot.zip) and import via **Marketplace › Add › From a folder or file…**.
 
 ## Quick start
 
@@ -23,4 +23,4 @@ Clean install, Orca-style GitHub OAuth sign-in, **per-Bot independent repository
 - **Zero secrets are committed in this repository.** Any GitHub user may sign in; the server isolates `/v1/state`, WebSocket deliveries, and replies strictly to repositories returned by GitHub's `/user/installations` for that user. Revocable `kgr_*` session tokens are stored only as SHA-256 hashes server-side and in local Kettu `storage`.
 - Never calls `api.github.com` directly, never reads local files, never runs shell commands, and never relays data through Kettu Cloud.
 
-See the full repository guide in [../README.md](../README.md) ([中文说明](../README.zh-CN.md)).
+See the full repository guide in [../README.en.md](../README.en.md) ([中文说明](../README.md)).

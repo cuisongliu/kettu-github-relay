@@ -4,11 +4,11 @@
 
 ## 安装方式（免 clone）
 
-1. 直接下载安装包：[**github-relay-bot.zip**](https://github.com/cuisongliu/kettu-github-relay/releases/latest/download/github-relay-bot.zip)。
-2. 打开 Kettu **Marketplace（市场）› Add（添加）› From a folder or file…**，直接选下载的 `.zip` 文件。
-3. 核对权限（`bots.bridge`、`network:regokokhxkvd.usw-1.sealos.app`、`system.open`）后点 **Install**。
-
-*（也可直接发链接 `https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin` 给 Kettu Agent 安装。）*
+1. **直接发 GitHub 链接给 Kettu Agent 安装最新版（推荐）**：
+   ```text
+   请安装最新版本 GitHub Relay Bot 插件：https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
+   ```
+2. **或下载 Release `.zip` 导入**：下载 [**github-relay-bot.zip**](https://github.com/cuisongliu/kettu-github-relay/releases/latest/download/github-relay-bot.zip)，在 Kettu **Marketplace（市场）› Add（添加）› From a folder or file…** 直接选中安装。
 
 ## 使用步骤
 
@@ -23,4 +23,4 @@
 - **仓库内不含任何 Token、Client Secret 或私钥。** 支持任意 GitHub 账号登录，服务端按 `/user/installations` **严格隔离各自有权访问的仓库**（陌生人绝看不到你的私有仓库或接收你的 Webhook）；签发可撤销随机 Token（`kgr_*`，服务端仅存 SHA-256 哈希）。
 - 不直接访问 `api.github.com`，不读写本机文件、不运行命令，也不经过 Kettu 云端。
 
-完整使用与自部署说明见 [../README.zh-CN.md](../README.zh-CN.md)（[English](../README.md)）。
+完整使用与自部署说明见 [../README.md](../README.md)（[English](../README.en.md)）。
