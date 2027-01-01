@@ -1094,3 +1094,77 @@ test('deliveryMeta persists across reload so in-flight replies still deliver aft
   assert.equal(replyFrame.number, 112)
   assert.equal(replyFrame.body, 'All fixed!')
 })
+
+test('beginOAuthLogin and openUrl strictly enforce trusted HTTPS origins and paths', async () => {
+  const maliciousUrls = [
+    'http://github.com/login/oauth/authorize?client_id=x&state=s',
+    'https://github.com.evil.com/login/oauth/authorize?client_id=x&state=s',
+    'https://user@github.com/login/oauth/authorize?client_id=x&state=s',
+    'https://github.com:8443/login/oauth/authorize?client_id=x&state=s',
+    'https://github.com\\@evil.com/login/oauth/authorize?client_id=x&state=s',
+    'https://github.com/login/oauth/../evil?client_id=x&state=s',
+    'https://github.com/other/path?client_id=x&state=s',
+    'javascript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+  ]
+
+  let nextAuthorizeUrl = ''
+  const plugin = loadPlugin(PLUGIN_DIR, {
+    fetch: (req) => {
+      if (req.url === `${RELAY}/v1/auth/start`) {
+        return {
+          status: 200,
+          body: JSON.stringify({ authorizeUrl: nextAuthorizeUrl, state: 'st-1', sessionCode: 'sc-1' }),
+        }
+      }
+      return { status: 200, body: JSON.stringify({ ok: true, oauthConfigured: true, appConfigured: true }) }
+    },
+  })
+
+  for (const badUrl of maliciousUrls) {
+    nextAuthorizeUrl = badUrl
+    await plugin.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'login' } })
+    const snap = plugin.posted.at(-1).message.snapshot
+    assert.equal(plugin.opened.length, 0, `must block malicious authorizeUrl: ${badUrl}`)
+    assert.equal(snap.oauthPending, false, `must not enter oauthPending for: ${badUrl}`)
+    assert.match(snap.errorMessage ?? '', /异常|untrusted/i, `must surface error for: ${badUrl}`)
+  }
+
+  for (const badOpenUrl of [
+    'http://github.com/apps/kettu-bot-for-github/installations/new',
+    'https://evil.com/phish',
+    'https://github.com.evil.com/apps/foo',
+    'https://regokokhxkvd.usw-1.sealos.app.evil.com/',
+    'https://github.com//evil.com',
+    'javascript:alert(1)',
+    'data:text/plain,hi',
+  ]) {
+    await plugin.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'openUrl', url: badOpenUrl } })
+  }
+  assert.equal(plugin.opened.length, 0, 'openUrl must reject every untrusted URL')
+
+  // Valid GitHub OAuth authorize URL and allowed external URLs pass cleanly
+  nextAuthorizeUrl = 'https://github.com/login/oauth/authorize?client_id=Iv23test&state=st-1'
+  await plugin.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'login' } })
+  assert.equal(plugin.opened.at(-1).url, nextAuthorizeUrl)
+
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: { type: 'openUrl', url: 'https://github.com/apps/kettu-bot-for-github/installations/new' },
+  })
+  assert.equal(plugin.opened.at(-1).url, 'https://github.com/apps/kettu-bot-for-github/installations/new')
+
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: { type: 'openUrl', url: `${RELAY}/` },
+  })
+  assert.equal(plugin.opened.at(-1).url, `${RELAY}/`)
+
+  await plugin.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'cancelLogin' } })
+})

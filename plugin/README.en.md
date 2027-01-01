@@ -18,8 +18,8 @@ Clean passive install, one-click GitHub OAuth sign-in, **per-Bot & per-command c
 
 ## Data flow disclosure
 
-- Connects **only** to `https://regokokhxkvd.usw-1.sealos.app` (`network:regokokhxkvd.usw-1.sealos.app` — normal permission).
-- **Zero secrets are committed in this repository.** Multi-tenant isolation via GitHub `/user/installations`; revocable `kgr_*` session tokens are stored only as SHA-256 hashes server-side and in local Kettu `storage`.
+- Connects **only** to `https://regokokhxkvd.usw-1.sealos.app` (`network:regokokhxkvd.usw-1.sealos.app` — normal permission); every external URL passed to `system.open` is strictly validated against `https://github.com/` (exact `/login/oauth/authorize` for OAuth) or the relay HTTPS origin.
+- **Zero secrets are committed in this repository.** Multi-tenant isolation via GitHub `/user/installations`; revocable `kgr_*` session tokens are stored only as SHA-256 hashes server-side and in local Kettu `storage` (Kettu Plugin API v1 exposes `settings.secret` as read-only with no script write API for dynamic OAuth tokens).
 - Never calls `api.github.com` directly, never reads local files, never runs shell commands, and never relays data through Kettu Cloud.
 
 See the full repository guide in [../README.en.md](../README.en.md) ([中文说明](../README.md)).
