@@ -47,13 +47,9 @@ test('manifest cleanly separates plugin install from console (Plan A)', () => {
   const dedupSetting = ext.settings.find((s) => s.key === 'eventDedupSeconds')
   assert.equal(dedupSetting.type, 'number')
   assert.equal(dedupSetting.default, 30)
-  const opsRolesSetting = ext.settings.find((s) => s.key === 'issueOpsAllowedRoles')
-  assert.equal(opsRolesSetting.type, 'multiselect')
-  assert.deepEqual(opsRolesSetting.default, ['owner', 'maintainer'])
-  assert.equal(ext.settings.find((s) => s.key === 'assignCommands').default, '/assign')
-  assert.equal(ext.settings.find((s) => s.key === 'unassignCommands').default, '/unassign')
-  assert.equal(ext.settings.find((s) => s.key === 'labelCommands').default, '/label')
-  assert.equal(ext.settings.find((s) => s.key === 'unlabelCommands').default, '/unlabel')
+  for (const movedKey of ['issueOpsAllowedRoles', 'assignCommands', 'unassignCommands', 'labelCommands', 'unlabelCommands']) {
+    assert.equal(ext.settings.some((s) => s.key === movedKey), false, `${movedKey} should live in sidebar console UI, not Settings`)
+  }
   assert.equal(ext.settings.some((s) => s.key === 'requireTrigger'), false, 'requireTrigger moved out of plugin Settings into sidebar console')
   assert.doesNotMatch(connFields[0].description['zh-CN'], /\{\{handle\}\}/, 'modal description must not leak literal {{handle}}')
 })
@@ -1463,33 +1459,89 @@ test('multi-directive comment executes assign/unassign/label/unlabel for maintai
   })
   assert.equal(sentFrames.some((f) => f.type === 'issue_ops'), false, 'non-maintainer must never execute write ops')
 
-  // 4) Custom aliases & configurable issueOpsAllowedRoles take effect live
-  plugin.setSetting('assignCommands', '/assign, /fp, /指派')
-  plugin.setSetting('labelCommands', '/label, /标签')
-  plugin.setSetting('unlabelCommands', '/unlabel, /去标签')
-  plugin.setSetting('issueOpsAllowedRoles', ['owner', 'maintainer', 'other'])
-  await plugin.emit('settings.changed', { key: 'assignCommands' })
-  await plugin.emit('settings.changed', { key: 'labelCommands' })
-  await plugin.emit('settings.changed', { key: 'unlabelCommands' })
-  await plugin.emit('settings.changed', { key: 'issueOpsAllowedRoles' })
-
+  // 4) Rich default preset supports /cc, /kind, /remove-label, Chinese commands & /assign me
   sentFrames.length = 0
   await plugin.emit('network.ws.message', {
     id: socketId,
     data: JSON.stringify({
       ...base,
-      deliveryId: 'op-custom',
+      deliveryId: 'op-preset',
+      summary: '/cc me /kind bug /remove-label stale /bug look',
+    }),
+  })
+  const presetOps = sentFrames.find((f) => f.type === 'issue_ops' && f.deliveryId === 'op-preset')
+  assert.ok(presetOps, 'default rich GitHub preset aliases should work out of the box')
+  assert.deepEqual(presetOps.ops.addAssignees, ['cuisongliu'])
+  assert.deepEqual(presetOps.ops.addLabels, ['bug'])
+  assert.deepEqual(presetOps.ops.removeLabels, ['stale'])
+
+  // 5) Console saveIssueOpsConfig persists per-command roles & aliases across reload
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveIssueOpsConfig',
+      config: {
+        assign: { commands: ['/assign', '/fp', '/指派'], roles: ['owner', 'maintainer'] },
+        unassign: { commands: ['/unassign'], roles: ['owner', 'maintainer'] },
+        label: { commands: ['/label', '/标签'], roles: ['owner', 'maintainer', 'other'] },
+        unlabel: { commands: ['/unlabel', '/去标签'], roles: ['owner'] },
+      },
+    },
+  })
+  assert.ok(plugin.storage.get('issue_ops_config'), 'issue_ops_config must be persisted in storage')
+
+  let socketIdReload = ''
+  const reloadFrames = []
+  const reloadedOps = loadPlugin(PLUGIN_DIR, {
+    storage: Object.fromEntries(plugin.storage.entries()),
+    credentials: { 'conn-bug': { trigger: '/bug' }, 'conn-plugin': { trigger: '/plugin' } },
+    botsList: () => ({
+      bots: [
+        { id: 'bot-bug', handle: 'bug', name: '你来找Bug', paused: false, isDefault: true, replyMode: 'summary', scope: [] },
+        { id: 'bot-plugin', handle: 'plugin', name: '你来写插件', paused: false, isDefault: false, replyMode: 'summary', scope: [] },
+      ],
+      defaultBotId: 'bot-bug',
+      roles: true,
+    }),
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        ok: true,
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketIdReload = socket.id
+    },
+    wsSend: (frame) => reloadFrames.push(JSON.parse(frame.data)),
+  })
+  await reloadedOps.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'load' } })
+  const snapAfter = reloadedOps.posted.at(-1).message.snapshot
+  assert.deepEqual(snapAfter.issueOpsConfig.label.roles, ['owner', 'maintainer', 'other'])
+  await reloadedOps.emit('network.ws.open', { id: socketIdReload })
+
+  // Contributor (`other`) may ONLY run /标签, NOT /指派 or /去标签
+  await reloadedOps.emit('network.ws.message', {
+    id: socketIdReload,
+    data: JSON.stringify({
+      ...base,
+      deliveryId: 'op-per-role',
       authorId: '99999',
       authorLogin: 'contributor',
       authorRole: 'other',
       summary: '/指派 @dave /标签 p2 /去标签 stale /bug look',
     }),
   })
-  const customOps = sentFrames.find((f) => f.type === 'issue_ops' && f.deliveryId === 'op-custom')
-  assert.ok(customOps, 'custom aliases and configured role should execute live')
-  assert.deepEqual(customOps.ops.addAssignees, ['dave'])
-  assert.deepEqual(customOps.ops.addLabels, ['p2'])
-  assert.deepEqual(customOps.ops.removeLabels, ['stale'])
+  const perRoleOps = reloadFrames.find((f) => f.type === 'issue_ops' && f.deliveryId === 'op-per-role')
+  assert.ok(perRoleOps, 'allowed /标签 should execute for contributor')
+  assert.deepEqual(perRoleOps.ops.addAssignees, [], '/指派 must stay blocked for contributor')
+  assert.deepEqual(perRoleOps.ops.addLabels, ['p2'])
+  assert.deepEqual(perRoleOps.ops.removeLabels, [], '/去标签 must stay blocked for contributor')
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })

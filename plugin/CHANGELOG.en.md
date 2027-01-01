@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Sidebar console UI for slash commands with one-click presets & per-command roles**:
+  - Moved the 5 raw Settings fields (`issueOpsAllowedRoles` / `*Commands`) into the sidebar **GitHub** console card (**Slash commands & role permissions**), persisted in `storage` (`issue_ops_config`, auto-migrating legacy flat configs).
+  - Added 3 one-click presets (**Full GitHub preset** / **Compact EN** / **Chinese only**), rich defaults (`/assign`, `/cc`, `/owner`, `/unassign`, `/uncc`, `/label`, `/tag`, `/kind`, `/priority`, `/area`, `/unlabel`, `/remove-label`, plus Chinese aliases), and `/assign me` shorthand.
+  - Each command now configures its own allowed roles (`owner` / `maintainer` / `other`) independently.
 - **Assign / unassign / label / unlabel & multi-directive comments (zero new permissions)**:
   - Added `addAppAssignees` / `removeAppAssignees` / `addAppLabels` / `removeAppLabels` (idempotent on label `404`) and repo-scoped `issue_ops` WebSocket handling on the relay; `protocol.mjs` now includes `assignee` on `assigned`/`unassigned` and `removedLabel` on `unlabeled`.
   - Plugin parses configurable assign/unassign/label/unlabel slash commands (defaults to `/assign`, `/unassign`, `/label`, `/unlabel`; supports multiple comma-separated aliases including Unicode commands via `assignCommands` / `unassignCommands` / `labelCommands` / `unlabelCommands`, quoted spaced labels, and comma/space lists) across single or multiple lines while ignoring code blocks and URLs. Allowed roles come from **`issueOpsAllowedRoles`** (default `["owner", "maintainer"]`, live effect), posts a concise receipt comment, and skips waking Bots on ops-only comments.

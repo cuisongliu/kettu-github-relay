@@ -41,14 +41,50 @@
       font-size: 12px;
       font-weight: 500;
       cursor: pointer;
+      transition: background 0.12s ease, border-color 0.12s ease, opacity 0.12s ease, transform 0.08s ease;
+    }
+    button:hover:not(:disabled) {
+      background: var(--bg-subtle, #f4f4f5);
+      border-color: var(--text-secondary, #a1a1aa);
+    }
+    button:active:not(:disabled) {
+      transform: scale(0.96);
     }
     button.primary {
       background: var(--text-primary, #18181b);
       color: var(--bg-surface, #fff);
       border-color: transparent;
     }
+    button.primary:hover:not(:disabled) {
+      opacity: 0.88;
+      background: var(--text-primary, #18181b);
+    }
     button.sm { padding: 4px 9px; font-size: 11px; }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    button:disabled { opacity: 0.42; cursor: not-allowed; }
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 20px;
+      transform: translateX(-50%);
+      background: var(--text-primary, #18181b);
+      color: var(--bg-surface, #fff);
+      padding: 8px 16px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 500;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+      z-index: 999;
+      pointer-events: none;
+      white-space: nowrap;
+      max-width: calc(100vw - 32px);
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .ops-preset-btn.active {
+      background: var(--text-primary, #18181b);
+      color: var(--bg-surface, #fff);
+      border-color: transparent;
+    }
     .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
     @media (max-width: 600px) { .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .metric { background: var(--bg-subtle, #f4f4f5); border-radius: 8px; padding: 10px 12px; }
@@ -391,6 +427,61 @@
       .label-row .label-mode { grid-column: 1; }
       .label-row #btn-save-labels { grid-column: 1 / -1; justify-self: end; }
     }
+    .ops-presets { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin: 10px 0 10px; }
+    .ops-preset-btn {
+      font-size: 11px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--bg-subtle, #f4f4f5);
+      border: 1px solid var(--border-default, #d4d4d8);
+      color: var(--text-primary, #18181b);
+    }
+    .ops-preset-btn:hover { border-color: var(--text-primary, #18181b); }
+    .ops-grid { display: flex; flex-direction: column; gap: 8px; }
+    .ops-row {
+      display: grid;
+      grid-template-columns: 104px minmax(0, 1fr) auto;
+      align-items: center;
+      gap: 10px;
+      padding: 8px 10px;
+      background: var(--bg-subtle, #f4f4f5);
+      border: 1px solid var(--border-default, #e4e4e7);
+      border-radius: 9px;
+    }
+    .ops-name { display: flex; flex-direction: column; gap: 1px; }
+    .ops-name strong { font-size: 12px; }
+    .ops-name span { font-size: 10.5px; color: var(--text-secondary, #52525b); }
+    .ops-input {
+      width: 100%;
+      min-height: 32px;
+      padding: 5px 9px;
+      border: 1px solid var(--border-default, #d4d4d8);
+      border-radius: 7px;
+      background: var(--bg-surface, #fff);
+      color: var(--text-primary, #18181b);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11.5px;
+    }
+    .ops-roles { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .role-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 3px 8px;
+      border-radius: 999px;
+      background: var(--bg-surface, #fff);
+      border: 1px solid var(--border-default, #d4d4d8);
+      font-size: 11px;
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+    }
+    .role-pill input { margin: 0; accent-color: var(--text-primary, #18181b); }
+    .role-pill.caution { color: var(--warning, #b45309); }
+    .ops-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    @media (max-width: 680px) {
+      .ops-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+    }
   </style>
 </head>
 <body>
@@ -420,6 +511,80 @@
     let labelBanner = ''
     let savedBanner = ''
     let triggerBanner = ''
+    /** @type {Record<'assign' | 'unassign' | 'label' | 'unlabel', { commands: string; roles: string[] }> | null} */
+    let opsDraft = null
+    let opsDirty = false
+    let opsBanner = ''
+    let activeOpsPreset = null
+    /** @type {string | null} */
+    let pendingAction = null
+    let toastText = ''
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    let toastTimer = null
+    /** @type {string} */
+    let pendingToast = ''
+
+    function showToast(msg) {
+      toastText = String(msg || '')
+      if (toastTimer) clearTimeout(toastTimer)
+      let el = document.getElementById('kgr-toast')
+      if (!toastText) {
+        if (el) el.remove()
+        return
+      }
+      if (!el) {
+        el = document.createElement('div')
+        el.id = 'kgr-toast'
+        el.className = 'toast'
+        document.body.appendChild(el)
+      }
+      el.textContent = toastText
+      toastTimer = setTimeout(() => {
+        toastText = ''
+        const cur = document.getElementById('kgr-toast')
+        if (cur) cur.remove()
+        toastTimer = null
+      }, 2400)
+    }
+
+    const OPS_PRESETS = {
+      recommended: {
+        assign: ['/assign', '/cc', '/owner', '/指派'],
+        unassign: ['/unassign', '/uncc', '/取消指派'],
+        label: ['/label', '/tag', '/kind', '/priority', '/area', '/标签'],
+        unlabel: ['/unlabel', '/untag', '/remove-label', '/remove-kind', '/remove-priority', '/remove-area', '/去标签'],
+      },
+      compact_en: {
+        assign: ['/assign'],
+        unassign: ['/unassign'],
+        label: ['/label'],
+        unlabel: ['/unlabel'],
+      },
+      zh_only: {
+        assign: ['/指派'],
+        unassign: ['/取消指派'],
+        label: ['/标签', '/打标签'],
+        unlabel: ['/去标签', '/删标签'],
+      },
+    }
+
+    function ensureOpsDraft(snap) {
+      if (opsDraft !== null) return opsDraft
+      const src = snap.issueOpsConfig || {}
+      const pick = (key) => {
+        const entry = src[key] || {}
+        const cmds = Array.isArray(entry.commands) ? entry.commands : OPS_PRESETS.recommended[key]
+        const roles = Array.isArray(entry.roles) ? entry.roles : ['owner', 'maintainer']
+        return { commands: cmds.join(', '), roles: [...roles] }
+      }
+      opsDraft = {
+        assign: pick('assign'),
+        unassign: pick('unassign'),
+        label: pick('label'),
+        unlabel: pick('unlabel'),
+      }
+      return opsDraft
+    }
 
     const isZh = () => String(currentLocale || '').toLowerCase().startsWith('zh')
     const t = (zh, en) => (isZh() ? zh : en)
@@ -752,9 +917,9 @@
             </div>
             <div class="actions">
               ${snap.installUrl ? `<button id="btn-install">${t('管理授权', 'Manage')}</button>` : ''}
-              <button id="btn-reconnect">${t('重连', 'Reconnect')}</button>
-              <button id="btn-refresh">${t('刷新', 'Refresh')}</button>
-              <button id="btn-logout">${t('退出', 'Sign out')}</button>
+              <button id="btn-reconnect" ${pendingAction === 'reconnect' ? 'disabled' : ''}>${pendingAction === 'reconnect' ? t('重连中…', 'Connecting…') : t('重连', 'Reconnect')}</button>
+              <button id="btn-refresh" ${pendingAction === 'refresh' ? 'disabled' : ''}>${pendingAction === 'refresh' ? t('刷新中…', 'Refreshing…') : t('刷新', 'Refresh')}</button>
+              <button id="btn-logout" ${pendingAction === 'logout' ? 'disabled' : ''}>${pendingAction === 'logout' ? t('退出中…', 'Signing out…') : t('退出', 'Sign out')}</button>
             </div>
           </div>
           <div class="metrics">
@@ -815,6 +980,61 @@
           </div>
           ${orgBoxes || `<div class="empty">${t('没有匹配的仓库。', 'No matching repos.')}</div>`}
         </div>
+        ${(() => {
+          const ops = ensureOpsDraft(snap)
+          const opsMeta = [
+            { key: 'assign', zh: '指派', en: 'Assign', hintZh: '支持 /assign me', hintEn: 'Supports me' },
+            { key: 'unassign', zh: '取消指派', en: 'Unassign', hintZh: '支持 me', hintEn: 'Supports me' },
+            { key: 'label', zh: '加标签', en: 'Add label', hintZh: '空格加引号', hintEn: 'Quote spaces' },
+            { key: 'unlabel', zh: '去标签', en: 'Remove label', hintZh: '404 自动忽略', hintEn: 'Idempotent' },
+          ]
+          const roleDefs = [
+            { id: 'owner', zh: 'owner', en: 'owner', cls: '' },
+            { id: 'maintainer', zh: 'maintainer', en: 'maintainer', cls: '' },
+            { id: 'other', zh: 'other', en: 'other', cls: ' caution' },
+          ]
+          const rowsHtml = opsMeta.map((m) => {
+            const cur = ops[m.key]
+            const rolePills = roleDefs.map((r) => `
+              <label class="role-pill${r.cls}">
+                <input type="checkbox" data-ops-role="${m.key}" value="${r.id}" ${cur.roles.includes(r.id) ? 'checked' : ''} />
+                <span>${t(r.zh, r.en)}</span>
+              </label>
+            `).join('')
+            return `
+              <div class="ops-row">
+                <div class="ops-name"><strong>${t(m.zh, m.en)}</strong><span>${t(m.hintZh, m.hintEn)}</span></div>
+                <input type="text" class="ops-input" data-ops-cmd="${m.key}" value="${esc(cur.commands)}" placeholder="/cmd1, /cmd2" />
+                <div class="ops-roles">${rolePills}</div>
+              </div>
+            `
+          }).join('')
+          return `
+            <div class="card">
+              <div class="row">
+                <div>
+                  <h2>${t('快捷写指令与角色权限', 'Slash commands & role permissions')}</h2>
+                  <div class="scope-meta">${t('单条评论支持多个指令混写（如 /label bug /assign @alice /bug 排查），每条指令独立勾选可用角色。', 'Mix multiple commands in one comment; set allowed roles independently per command.')}</div>
+                </div>
+                <div class="actions">
+                  <button class="sm" id="btn-reset-ops">${t('恢复默认', 'Reset')}</button>
+                  <button class="primary sm" id="btn-save-ops" ${!opsDirty ? 'disabled' : ''}>${t('保存写指令', 'Save commands')}</button>
+                </div>
+              </div>
+              <div class="ops-presets">
+                <span class="trigger-hint">${t('一键配置：', 'Presets:')}</span>
+                <button class="ops-preset-btn${activeOpsPreset === 'recommended' ? ' active' : ''}" data-ops-preset="recommended">${t('GitHub 常用全套（推荐）', 'Full GitHub preset')}</button>
+                <button class="ops-preset-btn${activeOpsPreset === 'compact_en' ? ' active' : ''}" data-ops-preset="compact_en">${t('精简英文', 'Compact EN')}</button>
+                <button class="ops-preset-btn${activeOpsPreset === 'zh_only' ? ' active' : ''}" data-ops-preset="zh_only">${t('仅中文快捷', 'Chinese only')}</button>
+              </div>
+              <div class="ops-grid">${rowsHtml}</div>
+              <div class="ops-foot">
+                <span class="trigger-hint">${t('勾 other 表示公开仓库任何人均可修改该项，请谨慎开启。', 'Checking other allows anyone in public repos to run that command.')}</span>
+                ${opsBanner ? `<span class="saved-note">${esc(opsBanner)}</span>` : ''}
+              </div>
+            </div>
+          `
+        })()}
         <div class="card">
           <h2>${t('最近消息', 'Recent events')}</h2>
           ${eventsHtml}
@@ -887,6 +1107,9 @@
             labelBanner = labels.length > 0
               ? t(`已保存 ${labels.length} 个标签（${mode === 'and' ? '且' : '或'}）`, `Saved ${labels.length} labels (${mode.toUpperCase()})`)
               : t('已清空标签限制', 'Cleared label filter')
+            pendingAction = 'save-labels'
+            pendingToast = labelBanner
+            render()
             send({ type: 'saveBotLabels', connectionId: activeBot.connectionId, labels, mode })
           }
         }
@@ -896,6 +1119,9 @@
             labelModeDraft = null
             labelDirty = false
             labelBanner = t('已清空标签限制', 'Cleared label filter')
+            pendingAction = 'clear-labels'
+            pendingToast = labelBanner
+            render()
             send({ type: 'saveBotLabels', connectionId: activeBot.connectionId, filter: null })
           }
         }
@@ -1003,6 +1229,9 @@
             triggerBanner = cleaned.length > 0
               ? t(`已保存 @${activeBot.botHandle} 的 ${cleaned.length} 条指派指令`, `Saved ${cleaned.length} command rules for @${activeBot.botHandle}`)
               : t(`已清空自定义指令，恢复 @${activeBot.botHandle} 默认`, `Cleared custom rules; restored @${activeBot.botHandle} default`)
+            pendingAction = 'save-trigger'
+            pendingToast = triggerBanner
+            render()
             send({
               type: 'saveBotTrigger',
               connectionId: activeBot.connectionId,
@@ -1016,10 +1245,11 @@
             rulesDraft = null
             reqTriggerDraft = null
             triggerDirty = false
-            rulesDraft = null
-            reqTriggerDraft = null
             expandedRuleIdx = null
             triggerBanner = t(`已恢复 @${activeBot.botHandle} 为弹窗与全局默认`, `Reset @${activeBot.botHandle} to defaults`)
+            pendingAction = 'reset-trigger'
+            pendingToast = triggerBanner
+            render()
             send({
               type: 'saveBotTrigger',
               connectionId: activeBot.connectionId,
@@ -1047,6 +1277,7 @@
             dirty = true
             savedBanner = ''
             render()
+            showToast(t(`已全选 ${org}，请点「保存仓库」生效`, `Selected all in ${org} — click Save`))
           }
         })
         document.querySelectorAll('button[data-org-none]').forEach((el) => {
@@ -1057,6 +1288,7 @@
             dirty = true
             savedBanner = ''
             render()
+            showToast(t(`已清空 ${org}，请点「保存仓库」生效`, `Cleared ${org} — click Save`))
           }
         })
         const btnListenAll = document.getElementById('btn-listen-all')
@@ -1065,6 +1297,9 @@
             draftSet = null
             dirty = false
             savedBanner = t(`已将 @${activeBot.botHandle} 设为监听全部并同步`, `Set @${activeBot.botHandle} to watch all`)
+            pendingAction = 'save-repos'
+            pendingToast = savedBanner
+            render()
             send({ type: 'saveBotRepos', connectionId: activeBot.connectionId, repos: null })
           }
         }
@@ -1074,43 +1309,128 @@
             const picked = allRepos.filter((r) => selected.has(r.toLowerCase()))
             dirty = false
             savedBanner = t(`已保存 @${activeBot.botHandle} 的 ${picked.length} 个仓库并同步`, `Saved ${picked.length} repos for @${activeBot.botHandle}`)
+            pendingAction = 'save-repos'
+            pendingToast = savedBanner
+            render()
             send({ type: 'saveBotRepos', connectionId: activeBot.connectionId, repos: picked })
           }
         }
       }
 
+      const btnSaveOps = document.getElementById('btn-save-ops')
+      const btnResetOps = document.getElementById('btn-reset-ops')
+      document.querySelectorAll('button[data-ops-preset]').forEach((el) => {
+        el.onclick = () => {
+          const presetKey = el.getAttribute('data-ops-preset')
+          const preset = presetKey && OPS_PRESETS[presetKey]
+          if (!preset) return
+          const cur = ensureOpsDraft(snap)
+          for (const k of ['assign', 'unassign', 'label', 'unlabel']) {
+            cur[k].commands = preset[k].join(', ')
+          }
+          activeOpsPreset = presetKey
+          opsDirty = true
+          opsBanner = ''
+          render()
+          showToast(t('已填入预设指令，请点「保存写指令」生效', 'Preset loaded — click Save commands'))
+        }
+      })
+      document.querySelectorAll('input[data-ops-cmd]').forEach((el) => {
+        el.oninput = (e) => {
+          const k = el.getAttribute('data-ops-cmd')
+          if (!opsDraft || !k || !opsDraft[k]) return
+          opsDraft[k].commands = e.target.value
+          activeOpsPreset = null
+          opsDirty = true
+          opsBanner = ''
+          if (btnSaveOps) btnSaveOps.disabled = false
+        }
+      })
+      document.querySelectorAll('input[data-ops-role]').forEach((el) => {
+        el.onchange = () => {
+          const k = el.getAttribute('data-ops-role')
+          const role = el.value
+          if (!opsDraft || !k || !opsDraft[k] || !role) return
+          const next = new Set(opsDraft[k].roles)
+          if (el.checked) next.add(role)
+          else next.delete(role)
+          opsDraft[k].roles = ['owner', 'maintainer', 'other'].filter((r) => next.has(r))
+          opsDirty = true
+          opsBanner = ''
+          if (btnSaveOps) btnSaveOps.disabled = false
+        }
+      })
+      if (btnSaveOps) {
+        btnSaveOps.onclick = () => {
+          const cur = ensureOpsDraft(snap)
+          const parseCmds = (s) => String(s || '').split(/[,，;\s]+/).map((x) => x.trim()).filter(Boolean)
+          const config = {
+            assign: { commands: parseCmds(cur.assign.commands), roles: [...cur.assign.roles] },
+            unassign: { commands: parseCmds(cur.unassign.commands), roles: [...cur.unassign.roles] },
+            label: { commands: parseCmds(cur.label.commands), roles: [...cur.label.roles] },
+            unlabel: { commands: parseCmds(cur.unlabel.commands), roles: [...cur.unlabel.roles] },
+          }
+          opsDraft = null
+          opsDirty = false
+          activeOpsPreset = null
+          opsBanner = t('已保存写指令与角色配置', 'Saved command aliases & roles')
+          pendingAction = 'save-ops'
+          pendingToast = opsBanner
+          render()
+          send({ type: 'saveIssueOpsConfig', config })
+        }
+      }
+      if (btnResetOps) {
+        btnResetOps.onclick = () => {
+          opsDraft = null
+          opsDirty = false
+          activeOpsPreset = null
+          opsBanner = t('已恢复默认写指令与角色', 'Reset commands & roles to defaults')
+          pendingAction = 'reset-ops'
+          pendingToast = opsBanner
+          render()
+          send({ type: 'saveIssueOpsConfig', config: null })
+        }
+      }
       const btnInstall = document.getElementById('btn-install')
-      if (btnInstall && snap.installUrl) btnInstall.onclick = () => send({ type: 'openUrl', url: snap.installUrl })
+      if (btnInstall && snap.installUrl) btnInstall.onclick = () => {
+        showToast(t('正在浏览器打开 GitHub 授权页…', 'Opening GitHub authorization…'))
+        send({ type: 'openUrl', url: snap.installUrl })
+      }
       const globalReq = document.getElementById('global-req-trigger')
       if (globalReq) {
         globalReq.onchange = (e) => {
+          pendingToast = e.target.checked ? t('已设为默认仅指令触发', 'Default: commands only') : t('已设为默认全量触发', 'Default: all events')
           send({ type: 'saveGlobalDefaults', requireTrigger: Boolean(e.target.checked) })
         }
       }
       const selAccReaction = document.getElementById('sel-acc-reaction')
       if (selAccReaction) {
         selAccReaction.onchange = (e) => {
+          pendingToast = t('已更新接单表情', 'Updated accept reaction')
           send({ type: 'saveGlobalDefaults', acceptedReaction: e.target.value })
         }
       }
       const selDoneReaction = document.getElementById('sel-done-reaction')
       if (selDoneReaction) {
         selDoneReaction.onchange = (e) => {
+          pendingToast = t('已更新完成表情', 'Updated done reaction')
           send({ type: 'saveGlobalDefaults', doneReaction: e.target.value })
         }
       }
       const btnReconnect = document.getElementById('btn-reconnect')
-      if (btnReconnect) btnReconnect.onclick = () => { loading = true; render(); send({ type: 'reconnect' }) }
+      if (btnReconnect) btnReconnect.onclick = () => { loading = true; pendingAction = 'reconnect'; pendingToast = t('已发起重连', 'Reconnected'); render(); send({ type: 'reconnect' }) }
       const btnRefresh = document.getElementById('btn-refresh')
-      if (btnRefresh) btnRefresh.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; expandedRuleIdx = null; labelInputDraft = null; labelModeDraft = null; labelDirty = false; savedBanner = ''; triggerBanner = ''; labelBanner = ''; loading = true; render(); send({ type: 'load' }) }
+      if (btnRefresh) btnRefresh.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; expandedRuleIdx = null; labelInputDraft = null; labelModeDraft = null; labelDirty = false; opsDraft = null; opsDirty = false; activeOpsPreset = null; savedBanner = ''; triggerBanner = ''; labelBanner = ''; opsBanner = ''; loading = true; pendingAction = 'refresh'; pendingToast = t('已刷新最新状态', 'Refreshed'); render(); send({ type: 'load' }) }
       const btnLogout = document.getElementById('btn-logout')
-      if (btnLogout) btnLogout.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; expandedRuleIdx = null; labelInputDraft = null; labelModeDraft = null; labelDirty = false; savedBanner = ''; triggerBanner = ''; labelBanner = ''; loading = true; render(); send({ type: 'logout' }) }
+      if (btnLogout) btnLogout.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; expandedRuleIdx = null; labelInputDraft = null; labelModeDraft = null; labelDirty = false; opsDraft = null; opsDirty = false; activeOpsPreset = null; savedBanner = ''; triggerBanner = ''; labelBanner = ''; opsBanner = ''; loading = true; pendingAction = 'logout'; pendingToast = t('已退出登录', 'Signed out'); render(); send({ type: 'logout' }) }
     }
 
     if (typeof kettu !== 'undefined') {
       kettu.onMessage((msg) => {
         if (msg && msg.type === 'state') {
           loading = false
+          pendingAction = null
           if (msg.locale) currentLocale = msg.locale
           snapshot = msg.snapshot
           if (!dirty) draftSet = null
@@ -1122,7 +1442,15 @@
             labelInputDraft = null
             labelModeDraft = null
           }
+          if (!opsDirty) {
+            opsDraft = null
+          }
           render()
+          if (pendingToast) {
+            const msgText = pendingToast
+            pendingToast = ''
+            showToast(msgText)
+          }
         }
       })
       kettu.onLocale((loc) => { currentLocale = loc; render() })

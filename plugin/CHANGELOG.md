@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **快捷写指令与每指令独立角色迁入侧栏控制台（含一键预设）**：
+  - 移除插件「设置」页中的 5 个裸输入框（`issueOpsAllowedRoles` / `*Commands`），统一迁入左侧栏 **「GitHub」控制台 › 快捷写指令与角色权限** 卡片，持久化至 `storage`（`issue_ops_config`，兼容旧配置自动迁移）。
+  - 提供 **一键配置预设**（`GitHub 常用全套` / `精简英文` / `仅中文快捷`），默认内置丰富 GitHub 常用指令（`/assign`、`/cc`、`/owner`、`/unassign`、`/uncc`、`/label`、`/tag`、`/kind`、`/priority`、`/area`、`/unlabel`、`/remove-label` 及中文快捷指令），并支持 `/assign me` 自动指派自己。
+  - **每条指令独立勾选可用角色**（`owner` / `maintainer` / `other`），例如可放行路人打标签而仍限制指派/去标签仅维护者可用。
 - **评论支持指派 / 取消指派 / 加标签 / 去标签 + 单评论多指令共存（零新增权限）**：
   - 服务端新增 `addAppAssignees` / `removeAppAssignees` / `addAppLabels` / `removeAppLabels`（去标签 `404` 幂等成功）与 `issue_ops` WebSocket 消息（严格校验仓库权限）；`protocol.mjs` 在 `assigned` / `unassigned` 透传 `assignee`，在 `unlabeled` 透传 `removedLabel`。
   - 插件支持单行/多行混写自定义指派/去指派/加标签/去标签指令（默认 `/assign`、`/unassign`、`/label`、`/unlabel`，可在插件设置配置 `assignCommands` / `unassignCommands` / `labelCommands` / `unlabelCommands` 多别名，含中文指令；支持引号标签与逗号/空格分隔），忽略代码块与 URL，允许执行的角色读配置 **`issueOpsAllowedRoles`**（默认 `["owner", "maintainer"]`，实时生效），完成后自动发送简短回执（纯写操作不误唤醒 Bot）。
