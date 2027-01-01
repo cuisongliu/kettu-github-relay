@@ -1,7 +1,7 @@
 // @ts-check
 
 /**
- * GitHub Relay Bot plugin (v0.7.4):
+ * GitHub Relay Bot plugin (v0.7.5):
  * - Clean install: no `page: true` clutter on the plugin page and zero network calls on load.
  * - Console lives in the sidebar `GitHub` page (`sidebar.page`) and command palette (`open-console`).
  * - Sign in ONCE with GitHub OAuth (zero manual URL/Token).

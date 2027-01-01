@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.5 - 2027-01-01
+
+- Added localized `locales["zh-CN"].about` and `locales["en"].about` full descriptions to `plugin/plugin.json` per Kettu Marketplace metadata specification (not published to Marketplace).
+
 ## 0.7.4 - 2027-01-01
 
 - Upgraded the `events` setting from a plain comma-separated string to a **`multiselect` picker** listing all 7 supported webhook events (`issues`, `issue_comment`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `check_run`, `workflow_run`) with live WS re-sync on `settings.changed`.

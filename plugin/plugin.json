@@ -2,13 +2,25 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "github-relay-bot",
   "displayName": "GitHub Relay Bot",
-  "version": "0.7.4",
+  "version": "0.7.5",
   "description": "GitHub webhooks via Sealos relay, OAuth, per-Bot repos.",
   "author": { "name": "cuisongliu" },
   "homepage": "https://github.com/cuisongliu/kettu-github-relay",
   "repository": "https://github.com/cuisongliu/kettu-github-relay",
   "license": "MIT",
   "keywords": ["github", "bot", "webhook", "oauth", "sealos", "channel", "relay"],
+  "locales": {
+    "zh-CN": {
+      "title": "GitHub 自建中转 Bot",
+      "description": "侧栏控制台、跨组织按 Bot 选仓与多选事件。",
+      "about": "通过自建 GitHub App 与 Sealos Node.js 中转服务，将 GitHub Issue、PR、Review 与 CI 事件实时推送给 Kettu Bot，并在 5 秒内以 <app>[bot] 身份回复与点赞。安装插件零打扰；登录一次 GitHub OAuth 即可在左侧栏「GitHub」控制台为每个 Bot 跨组织独立勾选仓库，同时完整保留 Kettu 原生「谁能叫它」角色权限与「智能体和模型」设置。仅访问公开中转域名 regokokhxkvd.usw-1.sealos.app，仓库零密钥，服务端按 /user/installations 严格隔离多租户仓库权限。"
+    },
+    "en": {
+      "title": "GitHub Relay Bot",
+      "description": "Sidebar console, cross-org repos, multiselect events.",
+      "about": "Connects GitHub Issues, PRs, reviews, and CI events to Kettu Bots in real time via a self-hosted GitHub App and Sealos Node.js relay, replying and reacting as <app>[bot] within seconds. Clean passive install; sign in once with GitHub OAuth to pick repositories independently across multiple orgs per Bot in the sidebar GitHub console while preserving Kettu's native roles and agent/model controls. Connects only to regokokhxkvd.usw-1.sealos.app with zero committed secrets and strict per-user /user/installations tenant isolation."
+    }
+  },
   "extensions": {
     "sh.kettu": {
       "format": 1,
