@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 - 2027-01-01
+
+- Added **org-grouped repository selector**: clearly lists every authorized organization and repository after sign-in with search, per-org select-all/clear, individual checkboxes, and **Watch all**.
+- Persists selected repos locally, immediately re-syncs WS `hello` subscriptions, and enforces local inbound filtering for unselected repos.
+- Updated `status-detail` fallback to display org counts and active listening scope.
+
 ## 0.3.1 - 2027-01-01
 
 - Fixed OAuth login button staying disabled for 3 minutes when authorization failed or was closed; added **Retry GitHub sign-in** and **Cancel** actions.

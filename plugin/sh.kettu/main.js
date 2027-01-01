@@ -12,6 +12,7 @@
 const CHANNEL_ID = 'github'
 const RELAY_URL = 'https://stgxuaxuewyn.sealosbja.site'
 const STORAGE_AUTH_KEY = 'oauth_session'
+const STORAGE_SELECTED_REPOS_KEY = 'selected_repos'
 const DEFAULT_EVENTS = [
   'issues',
   'issue_comment',
@@ -76,6 +77,8 @@ const runtime = {
   pollTimer: /** @type {ReturnType<typeof setTimeout> | null} */ (null),
   oauthPending: false,
   oauthError: /** @type {string | null} */ (null),
+  /** @type {string[] | null} Null = listen to all authorized repos; array = explicit allowlist. */
+  selectedRepos: /** @type {string[] | null} */ (null),
   /** @type {Array<{ id: string; handle: string; name: string; repos: string[]; events: string[] }>} */
   bots: [],
 }
@@ -155,6 +158,45 @@ async function saveStoredAuth(auth) {
 
 async function clearStoredAuth() {
   await kettu.call('storage.delete', STORAGE_AUTH_KEY).catch(() => {})
+}
+
+/** @returns {Promise<string[] | null>} */
+async function readSelectedRepos() {
+  try {
+    const raw = await kettu.call('storage.get', STORAGE_SELECTED_REPOS_KEY)
+    if (raw === null || raw === undefined) return null
+    if (Array.isArray(raw)) {
+      return [...new Set(raw.map((r) => String(r).trim()).filter((r) => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(r)))]
+    }
+  } catch {
+    // Ignore storage read failure.
+  }
+  return null
+}
+
+/** @param {string[] | null} repos */
+async function saveSelectedRepos(repos) {
+  if (repos === null) {
+    runtime.selectedRepos = null
+    await kettu.call('storage.delete', STORAGE_SELECTED_REPOS_KEY).catch(() => {})
+    return
+  }
+  const clean = [...new Set(repos.map((r) => String(r).trim()).filter((r) => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(r)))]
+  runtime.selectedRepos = clean
+  await kettu.call('storage.set', STORAGE_SELECTED_REPOS_KEY, clean)
+}
+
+/**
+ * Computes effective repo filter by intersecting Bot scope (if any) with user-selected repos.
+ * @param {string[]} botScope
+ * @param {string[] | null} selected
+ */
+function effectiveReposForBot(botScope, selected) {
+  const hasBotScope = Array.isArray(botScope) && botScope.length > 0
+  if (selected === null) return hasBotScope ? botScope : []
+  if (!hasBotScope) return selected
+  const allow = new Set(selected.map((r) => r.toLowerCase()))
+  return botScope.filter((r) => allow.has(r.toLowerCase()))
 }
 
 /** @param {string} hostId */
@@ -276,6 +318,7 @@ async function refreshBotsList() {
 
 async function sendHello() {
   if (!runtime.socketId || !runtime.connected) return
+  runtime.selectedRepos = await readSelectedRepos()
   await refreshBotsList()
   const payloadBots =
     runtime.bots.length > 0
@@ -283,10 +326,18 @@ async function sendHello() {
           botId: b.id,
           handle: b.handle,
           name: b.name,
-          repos: b.repos,
+          repos: effectiveReposForBot(b.repos, runtime.selectedRepos),
           events: runtime.events,
         }))
-      : [{ botId: 'shared', handle: '', name: 'Kettu Shared', repos: [], events: runtime.events }]
+      : [
+          {
+            botId: 'shared',
+            handle: '',
+            name: 'Kettu Shared',
+            repos: runtime.selectedRepos ?? [],
+            events: runtime.events,
+          },
+        ]
   await kettu.call('network.ws.send', {
     id: runtime.socketId,
     data: JSON.stringify({ type: 'hello', hostId: runtime.hostId, bots: payloadBots }),
@@ -421,6 +472,7 @@ async function startSharedChannel() {
 
   runtime.running = true
   runtime.retryDelayMs = MIN_RETRY_MS
+  runtime.selectedRepos = await readSelectedRepos()
   await refreshBotsList()
   await connectSharedSocket(runtime.generation)
 }
@@ -511,6 +563,8 @@ async function buildConsoleSnapshot() {
       }
     }
     const data = res.data ?? {}
+    const selectedRepos = await readSelectedRepos()
+    runtime.selectedRepos = selectedRepos
     return {
       status: 'ready',
       relayUrl: RELAY_URL,
@@ -524,6 +578,7 @@ async function buildConsoleSnapshot() {
       onlineHostIds: Array.isArray(data.onlineHostIds) ? data.onlineHostIds : [],
       pendingDeliveries: Number(data.pendingDeliveries ?? 0),
       installations: Array.isArray(data.installations) ? data.installations : [],
+      selectedRepos,
       recentEvents: Array.isArray(data.recentEvents) ? data.recentEvents : [],
       errorMessage: null,
     }
@@ -672,6 +727,25 @@ kettu.on('network.ws.message', async ({ id, data }) => {
     number: delivery.number,
     commentId: delivery.commentId,
   })
+
+  // Enforce local user-selected org/repo allowlist before routing to Kettu Bots.
+  if (runtime.selectedRepos !== null) {
+    const allowed = new Set(runtime.selectedRepos.map((r) => r.toLowerCase()))
+    if (!allowed.has(delivery.repo.toLowerCase())) {
+      await kettu
+        .call('network.ws.send', {
+          id,
+          data: JSON.stringify({
+            type: 'ack',
+            deliveryId: delivery.deliveryId,
+            status: 'rejected',
+            reason: 'Repository not selected in plugin console',
+          }),
+        })
+        .catch(() => {})
+      return
+    }
+  }
 
   if (!runtime.knowsRoles && (delivery.fromBot || delivery.authorRole !== 'owner')) {
     await kettu
@@ -881,6 +955,12 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
     clearTimers()
     await closeSocket()
     await reportStatus('off', null)
+  } else if (action === 'saveSelectedRepos') {
+    const next = msg.repos === null ? null : Array.isArray(msg.repos) ? msg.repos : []
+    await saveSelectedRepos(next)
+    if (runtime.connected && runtime.socketId) {
+      await sendHello().catch((err) => console.warn(`hello refresh failed: ${errorMessage(err)}`))
+    }
   } else if (action === 'reconnect') {
     await startSharedChannel()
   }
@@ -936,6 +1016,22 @@ kettu.on('view.data', async (request) => {
     }
   }
 
+  const orgCounts = snap.installations
+    .map((item) => {
+      const login = item.accountLogin || 'unknown'
+      const count = Array.isArray(item.repositories) ? item.repositories.length : 0
+      return `${login} (${count})`
+    })
+    .filter(Boolean)
+  const scopeSummary =
+    snap.selectedRepos === null || snap.selectedRepos === undefined
+      ? isZh
+        ? `全部已开放仓库（${repos.length} 个）`
+        : `All authorized repos (${repos.length})`
+      : isZh
+        ? `已选监听 ${snap.selectedRepos.length} / ${repos.length} 个仓库`
+        : `Selected ${snap.selectedRepos.length} / ${repos.length} repos`
+
   return {
     title: snap.status === 'ready' ? (isZh ? `已登录 @${snap.userLogin}` : `Signed in as @${snap.userLogin}`) : isZh ? '中转服务异常' : 'Relay error',
     subtitle: RELAY_URL,
@@ -943,13 +1039,14 @@ kettu.on('view.data', async (request) => {
     fields: [
       { label: isZh ? '中转服务' : 'Relay', value: RELAY_URL, mono: true },
       { label: isZh ? '长连接状态' : 'WebSocket', value: snap.wsConnected ? (isZh ? '在线' : 'Online') : (isZh ? '未连接' : 'Offline') },
-      { label: isZh ? '已授权仓库' : 'Repos', value: String(repos.length) },
+      { label: isZh ? '监听范围' : 'Scope', value: scopeSummary },
       { label: isZh ? '离线队列' : 'Queued', value: String(snap.pendingDeliveries) },
     ],
     body: [
       snap.errorMessage ? `> ${snap.errorMessage}` : '',
-      snap.installUrl ? (isZh ? `- 安装/管理仓库：${snap.installUrl}` : `- Manage repos: ${snap.installUrl}`) : '',
-      repos.length > 0 ? (isZh ? `- 已授权仓库：${repos.slice(0, 12).join(', ')}` : `- Authorized repos: ${repos.slice(0, 12).join(', ')}`) : '',
+      orgCounts.length > 0 ? (isZh ? `- 已开放组织：${orgCounts.join('、')}` : `- Authorized orgs: ${orgCounts.join(', ')}`) : '',
+      snap.installUrl ? (isZh ? `- 在 GitHub 增删授权仓库：${snap.installUrl}` : `- Manage GitHub App repos: ${snap.installUrl}`) : '',
+      isZh ? '- 可在支持自定义页面的客户端里按组织搜索并勾选具体要监听的仓库。' : '- Use the custom console view to search and select specific orgs/repos to listen to.',
     ]
       .filter(Boolean)
       .join('\n'),

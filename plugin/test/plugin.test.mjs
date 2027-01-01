@@ -179,3 +179,102 @@ test('olderKettu compatibility drops bot and non-owner deliveries while allowing
   assert.equal(plugin.inbounds.length, 1)
   await plugin.emit('botChannel.stop', { channel: 'github' })
 })
+
+test('saveSelectedRepos updates WS hello subscription and blocks unselected repos locally', async () => {
+  let socketId = ''
+  const plugin = loadPlugin(PLUGIN_DIR, {
+    storage: AUTH_STORAGE,
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta', 'sealos-apps/other'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketId = socket.id
+    },
+    botsInbound: () => ({ accepted: true, action: 'routed' }),
+  })
+
+  await plugin.emit('botChannel.start', { channel: 'github' })
+  await plugin.emit('network.ws.open', { id: socketId })
+
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f-sel',
+    params: {},
+    locale: 'zh-CN',
+    message: { type: 'saveSelectedRepos', repos: ['sealos-apps/manta'] },
+  })
+  assert.deepEqual(plugin.posted.at(-1).message.snapshot.selectedRepos, ['sealos-apps/manta'])
+  const latestHello = JSON.parse(plugin.wsSent.filter((f) => JSON.parse(f.data).type === 'hello').at(-1).data)
+  assert.deepEqual(latestHello.bots[0].repos, ['sealos-apps/manta'])
+
+  // Unselected repo must be dropped and rejected
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({
+      type: 'delivery',
+      deliveryId: 'deliv-other-repo',
+      event: 'issues',
+      action: 'opened',
+      installationId: 199869985,
+      repo: 'sealos-apps/other',
+      number: 1,
+      title: 'Noise',
+      state: 'open',
+      labels: [],
+      commentId: null,
+      authorId: '4150905',
+      authorLogin: 'cuisongliu',
+      authorRole: 'owner',
+      fromBot: false,
+      mentionHandle: null,
+      summary: 'hi',
+      url: 'https://github.com/sealos-apps/other/issues/1',
+      createdAt: '2027-01-01T00:00:00Z',
+    }),
+  })
+  assert.equal(plugin.inbounds.length, 0)
+  assert.equal(JSON.parse(plugin.wsSent.at(-1).data).status, 'rejected')
+
+  // Selected repo is delivered
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({
+      type: 'delivery',
+      deliveryId: 'deliv-manta-repo',
+      event: 'issues',
+      action: 'opened',
+      installationId: 199869985,
+      repo: 'sealos-apps/manta',
+      number: 2,
+      title: 'Target',
+      state: 'open',
+      labels: [],
+      commentId: null,
+      authorId: '4150905',
+      authorLogin: 'cuisongliu',
+      authorRole: 'owner',
+      fromBot: false,
+      mentionHandle: null,
+      summary: 'hi',
+      url: 'https://github.com/sealos-apps/manta/issues/2',
+      createdAt: '2027-01-01T00:00:00Z',
+    }),
+  })
+  assert.equal(plugin.inbounds.length, 1)
+
+  // Resetting to null restores watch-all mode
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f-sel',
+    params: {},
+    locale: 'zh-CN',
+    message: { type: 'saveSelectedRepos', repos: null },
+  })
+  assert.equal(plugin.posted.at(-1).message.snapshot.selectedRepos, null)
+  await plugin.emit('botChannel.stop', { channel: 'github' })
+})

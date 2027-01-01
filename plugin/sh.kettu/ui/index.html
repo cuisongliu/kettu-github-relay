@@ -15,7 +15,7 @@
       line-height: 1.5;
       font-size: 13px;
     }
-    .wrap { max-width: 820px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .wrap { max-width: 840px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
     .card {
       background: var(--bg-surface, #ffffff);
       border: 1px solid var(--border-default, #e4e4e7);
@@ -37,7 +37,7 @@
       background: var(--bg-surface, #fff);
       color: var(--text-primary, #18181b);
       border-radius: 8px;
-      padding: 7px 14px;
+      padding: 6px 12px;
       font-size: 12px;
       font-weight: 500;
       cursor: pointer;
@@ -47,7 +47,8 @@
       color: var(--bg-surface, #fff);
       border-color: transparent;
     }
-    button:disabled { opacity: 0.55; cursor: wait; }
+    button.sm { padding: 4px 9px; font-size: 11px; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
     .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
     @media (max-width: 600px) { .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
     .metric { background: var(--bg-subtle, #f4f4f5); border-radius: 8px; padding: 10px 12px; }
@@ -60,22 +61,54 @@
       padding: 12px;
       font-size: 12px;
     }
-    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-    .chip {
+    .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
+    input[type="search"] {
+      flex: 1;
+      min-width: 180px;
+      padding: 6px 10px;
+      border: 1px solid var(--border-default, #d4d4d8);
+      border-radius: 8px;
+      background: var(--bg-app, #fff);
+      color: var(--text-primary, #18181b);
+      font-size: 12px;
+    }
+    .org-box {
+      border: 1px solid var(--border-default, #e4e4e7);
+      border-radius: 10px;
+      padding: 12px;
+      margin-top: 10px;
+      background: var(--bg-app, #fafafa);
+    }
+    .org-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+    .org-name { font-weight: 600; font-size: 13px; }
+    .badge {
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--bg-subtle, #e4e4e7);
+      color: var(--text-secondary, #52525b);
+    }
+    .repo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 6px; }
+    .repo-item {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding: 5px 8px;
+      border-radius: 7px;
+      background: var(--bg-surface, #fff);
+      border: 1px solid var(--border-default, #e4e4e7);
+      cursor: pointer;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 11px;
-      padding: 3px 8px;
-      border-radius: 999px;
-      background: var(--bg-subtle, #f4f4f5);
-      border: 1px solid var(--border-default, #e4e4e7);
     }
+    .repo-item input { margin: 0; accent-color: var(--text-primary, #18181b); }
+    .saved-note { color: var(--success, #16a34a); font-size: 12px; }
     table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; }
     th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--border-default, #e4e4e7); }
     th { color: var(--text-secondary, #52525b); font-weight: 500; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
     .empty { color: var(--text-secondary, #71717a); font-size: 12px; padding: 8px 0; }
-    h2 { font-size: 13px; margin: 0 0 6px; }
-    code { background: var(--bg-subtle, #f4f4f5); padding: 1px 5px; border-radius: 4px; font-size: 11px; }
+    h2 { font-size: 14px; margin: 0; }
   </style>
 </head>
 <body>
@@ -85,6 +118,11 @@
     let currentLocale = (typeof kettu !== 'undefined' && kettu.locale) || 'en'
     let loading = true
     let snapshot = null
+    let searchQuery = ''
+    /** @type {Set<string> | null} */
+    let draftSet = null
+    let dirty = false
+    let savedBanner = false
 
     const isZh = () => String(currentLocale || '').toLowerCase().startsWith('zh')
     const t = (zh, en) => (isZh() ? zh : en)
@@ -99,15 +137,27 @@
       if (typeof kettu !== 'undefined') kettu.postMessage(msg)
     }
 
+    function allReposOf(snap) {
+      return (snap.installations || []).flatMap((item) => item.repositories || [])
+    }
+
+    function ensureDraft(snap) {
+      if (draftSet !== null) return draftSet
+      if (Array.isArray(snap.selectedRepos)) {
+        draftSet = new Set(snap.selectedRepos.map((r) => r.toLowerCase()))
+      } else {
+        draftSet = new Set(allReposOf(snap).map((r) => r.toLowerCase()))
+      }
+      return draftSet
+    }
+
     function render() {
       if (loading && !snapshot) {
         app.innerHTML = `<div class="card"><div class="sub">${t('正在加载…', 'Loading…')}</div></div>`
         return
       }
       const snap = snapshot || { status: 'signed_out', installations: [], recentEvents: [], onlineHostIds: [], pendingDeliveries: 0 }
-      const alertHtml = snap.errorMessage
-        ? `<div class="alert">${esc(snap.errorMessage)}</div>`
-        : ''
+      const alertHtml = snap.errorMessage ? `<div class="alert">${esc(snap.errorMessage)}</div>` : ''
 
       if (snap.status === 'signed_out' || snap.status === 'oauth_missing' || snap.status === 'unreachable') {
         const missing = snap.status === 'oauth_missing'
@@ -126,14 +176,14 @@
                 ? esc(snap.relayUrl || '')
                 : missing
                   ? t('请在 Sealos 环境变量补充 GITHUB_APP_CLIENT_ID 与 GITHUB_APP_CLIENT_SECRET 后重启。', 'Set GITHUB_APP_CLIENT_ID and GITHUB_APP_CLIENT_SECRET on Sealos and restart.')
-                  : t('无需填写地址或 Token，登录一次 GitHub 即可让所有 Bot 共享实时监听。', 'Sign in once with GitHub — no manual URL or token entry required.')
+                  : t('无需填写地址或 Token，登录一次 GitHub 即可查看并勾选要监听的组织和仓库。', 'Sign in once with GitHub to browse and choose which orgs and repos to watch.')
             }</p>
             <div class="actions" style="justify-content:center; margin-top:16px">
               ${!missing && !down ? `<button class="primary" id="btn-login">${snap.oauthPending ? t('重新打开 GitHub 登录', 'Retry GitHub sign-in') : t('用 GitHub 登录', 'Sign in with GitHub')}</button>` : ''}
               ${snap.oauthPending ? `<button id="btn-cancel-login">${t('取消等待', 'Cancel')}</button>` : ''}
               <button id="btn-refresh">${t('刷新', 'Refresh')}</button>
             </div>
-            ${snap.oauthPending ? `<p class="sub" style="margin-top:10px">${t('正在等待浏览器完成授权… 如关闭了网页或刚修改了回调地址，直接点「重新打开 GitHub 登录」。', 'Waiting for browser authorization… Click Retry if you closed the tab or updated Redirect URI.')}</p>` : ''}
+            ${snap.oauthPending ? `<p class="sub" style="margin-top:10px">${t('正在等待浏览器完成授权… 如关闭了网页可直接点「重新打开 GitHub 登录」。', 'Waiting for browser authorization… Click Retry if you closed the tab.')}</p>` : ''}
           </div>
           ${alertHtml}
         `
@@ -146,11 +196,49 @@
         return
       }
 
-      const repos = (snap.installations || []).flatMap((item) => item.repositories || [])
-      const reposHtml =
-        repos.length > 0
-          ? `<div class="chips">${repos.map((r) => `<span class="chip">${esc(r)}</span>`).join('')}</div>`
-          : `<div class="empty">${t('暂未检测到已安装的仓库。点击上方按钮在 GitHub 选择仓库。', 'No installed repositories yet. Click the button above to select repos on GitHub.')}</div>`
+      const installs = snap.installations || []
+      const allRepos = allReposOf(snap)
+      const selected = ensureDraft(snap)
+      const q = searchQuery.trim().toLowerCase()
+      const activeMode = Array.isArray(snap.selectedRepos)
+        ? t(`已选 ${snap.selectedRepos.length} / ${allRepos.length}`, `${snap.selectedRepos.length} / ${allRepos.length}`)
+        : t(`全部 (${allRepos.length})`, `All (${allRepos.length})`)
+
+      const orgBoxes = installs
+        .map((inst) => {
+          const orgName = inst.accountLogin || 'unknown'
+          const orgRepos = Array.isArray(inst.repositories) ? inst.repositories : []
+          const filtered = q
+            ? orgRepos.filter((r) => r.toLowerCase().includes(q) || orgName.toLowerCase().includes(q))
+            : orgRepos
+          if (filtered.length === 0 && q) return ''
+          const checkedInOrg = orgRepos.filter((r) => selected.has(r.toLowerCase())).length
+          return `
+            <div class="org-box">
+              <div class="org-head">
+                <div style="display:flex;align-items:center;gap:8px">
+                  <span class="org-name">${esc(orgName)}</span>
+                  <span class="badge">${checkedInOrg} / ${orgRepos.length}</span>
+                </div>
+                <div class="actions">
+                  <button class="sm" data-org-all="${esc(orgName)}">${t('全选本组', 'Select all')}</button>
+                  <button class="sm" data-org-none="${esc(orgName)}">${t('清空本组', 'Clear')}</button>
+                </div>
+              </div>
+              <div class="repo-grid">
+                ${filtered
+                  .map((r) => {
+                    const shortName = r.includes('/') ? r.split('/')[1] : r
+                    const checked = selected.has(r.toLowerCase()) ? 'checked' : ''
+                    return `<label class="repo-item" title="${esc(r)}"><input type="checkbox" data-repo="${esc(r)}" ${checked} /><span>${esc(shortName)}</span></label>`
+                  })
+                  .join('')}
+              </div>
+            </div>`
+        })
+        .filter(Boolean)
+        .join('')
+
       const events = snap.recentEvents || []
       const eventsHtml =
         events.length > 0
@@ -175,7 +263,7 @@
               <p class="sub">${esc(snap.relayUrl || '')}</p>
             </div>
             <div class="actions">
-              ${snap.installUrl ? `<button class="primary" id="btn-install">${t('在 GitHub 安装 / 选仓库', 'Install / Manage Repos')}</button>` : ''}
+              ${snap.installUrl ? `<button id="btn-install">${t('在 GitHub 增删授权', 'Manage on GitHub')}</button>` : ''}
               <button id="btn-reconnect">${t('重连', 'Reconnect')}</button>
               <button id="btn-refresh">${t('刷新', 'Refresh')}</button>
               <button id="btn-logout">${t('退出登录', 'Sign out')}</button>
@@ -183,15 +271,25 @@
           </div>
           <div class="metrics">
             <div class="metric"><div class="metric-label">${t('本机长连接', 'Local WS')}</div><div class="metric-val">${snap.wsConnected ? t('在线', 'On') : t('离线', 'Off')}</div></div>
-            <div class="metric"><div class="metric-label">${t('在线主机', 'Online Hosts')}</div><div class="metric-val">${esc((snap.onlineHostIds || []).length)}</div></div>
-            <div class="metric"><div class="metric-label">${t('已授权仓库', 'Repos')}</div><div class="metric-val">${esc(repos.length)}</div></div>
+            <div class="metric"><div class="metric-label">${t('已开放组织', 'Orgs')}</div><div class="metric-val">${esc(installs.length)}</div></div>
+            <div class="metric"><div class="metric-label">${t('监听范围', 'Listening')}</div><div class="metric-val" style="font-size:15px">${esc(activeMode)}</div></div>
             <div class="metric"><div class="metric-label">${t('离线待补发', 'Queued')}</div><div class="metric-val">${esc(snap.pendingDeliveries)}</div></div>
           </div>
         </div>
         ${alertHtml}
         <div class="card">
-          <h2>${t('已安装 GitHub App 的仓库', 'Installed Repositories')}</h2>
-          ${reposHtml}
+          <div class="row">
+            <h2>${t('选择要监听的组织和仓库', 'Choose orgs and repositories to watch')}</h2>
+            <div class="actions">
+              <button class="sm" id="btn-listen-all">${t('监听全部', 'Watch all')}</button>
+              <button class="primary sm" id="btn-save-repos" ${!dirty ? 'disabled' : ''}>${t(`保存监听范围（${selected.size}）`, `Save scope (${selected.size})`)}</button>
+            </div>
+          </div>
+          <div class="toolbar">
+            <input type="search" id="repo-search" placeholder="${t('搜索组织或仓库名…', 'Filter orgs or repositories…')}" value="${esc(searchQuery)}" />
+            ${savedBanner ? `<span class="saved-note">${t('已保存并同步到中转服务', 'Saved and synced to relay')}</span>` : ''}
+          </div>
+          ${orgBoxes || `<div class="empty">${t('没有匹配的已开放仓库。', 'No matching authorized repositories.')}</div>`}
         </div>
         <div class="card">
           <h2>${t('最近 Webhook 投递记录', 'Recent Webhook Deliveries')}</h2>
@@ -199,14 +297,76 @@
         </div>
       `
 
+      const searchEl = document.getElementById('repo-search')
+      if (searchEl) {
+        searchEl.oninput = (e) => {
+          searchQuery = e.target.value
+          const pos = e.target.selectionStart
+          render()
+          const next = document.getElementById('repo-search')
+          if (next) {
+            next.focus()
+            try { next.setSelectionRange(pos, pos) } catch {}
+          }
+        }
+      }
+      document.querySelectorAll('input[data-repo]').forEach((el) => {
+        el.onchange = () => {
+          const r = el.getAttribute('data-repo')
+          if (!r) return
+          if (el.checked) selected.add(r.toLowerCase())
+          else selected.delete(r.toLowerCase())
+          dirty = true
+          savedBanner = false
+          render()
+        }
+      })
+      document.querySelectorAll('button[data-org-all]').forEach((el) => {
+        el.onclick = () => {
+          const org = el.getAttribute('data-org-all')
+          const inst = installs.find((i) => i.accountLogin === org)
+          for (const r of inst?.repositories || []) selected.add(r.toLowerCase())
+          dirty = true
+          savedBanner = false
+          render()
+        }
+      })
+      document.querySelectorAll('button[data-org-none]').forEach((el) => {
+        el.onclick = () => {
+          const org = el.getAttribute('data-org-none')
+          const inst = installs.find((i) => i.accountLogin === org)
+          for (const r of inst?.repositories || []) selected.delete(r.toLowerCase())
+          dirty = true
+          savedBanner = false
+          render()
+        }
+      })
+      const btnListenAll = document.getElementById('btn-listen-all')
+      if (btnListenAll) {
+        btnListenAll.onclick = () => {
+          draftSet = null
+          dirty = false
+          savedBanner = true
+          send({ type: 'saveSelectedRepos', repos: null })
+        }
+      }
+      const btnSaveRepos = document.getElementById('btn-save-repos')
+      if (btnSaveRepos) {
+        btnSaveRepos.onclick = () => {
+          const picked = allRepos.filter((r) => selected.has(r.toLowerCase()))
+          dirty = false
+          savedBanner = true
+          send({ type: 'saveSelectedRepos', repos: picked })
+        }
+      }
       const btnInstall = document.getElementById('btn-install')
       if (btnInstall && snap.installUrl) btnInstall.onclick = () => send({ type: 'openUrl', url: snap.installUrl })
       const btnReconnect = document.getElementById('btn-reconnect')
       if (btnReconnect) btnReconnect.onclick = () => { loading = true; render(); send({ type: 'reconnect' }) }
       const btnRefresh = document.getElementById('btn-refresh')
-      if (btnRefresh) btnRefresh.onclick = () => { loading = true; render(); send({ type: 'load' }) }
+      if (btnRefresh) btnRefresh.onclick = () => { draftSet = null; dirty = false; loading = true; render(); send({ type: 'load' }) }
       const btnLogout = document.getElementById('btn-logout')
-      if (btnLogout) btnLogout.onclick = () => { loading = true; render(); send({ type: 'logout' }) }
+      if (btnLogout) btnLogout.onclick = () => { draftSet = null; dirty = false; loading = true; render(); send({ type: 'logout' }) }
     }
 
     if (typeof kettu !== 'undefined') {
@@ -215,6 +375,7 @@
           loading = false
           if (msg.locale) currentLocale = msg.locale
           snapshot = msg.snapshot
+          if (!dirty) draftSet = null
           render()
         }
       })
