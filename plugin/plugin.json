@@ -184,8 +184,8 @@
               "zh-CN": "GitHub 实时助手"
             },
             "help": {
-              "en": "Sign in once from the sidebar 'GitHub' page, then customize each Bot's dispatch command (e.g. /bug, /xa), trigger switch, and repositories there.",
-              "zh-CN": "请先在左侧栏「GitHub」页登录一次 GitHub，保存后即可在左侧栏直接修改每个 Bot 的指派指令（如 /bug、/xa）、独立开关与监听仓库。"
+              "en": "Sign in once in the sidebar 'GitHub' page, then manage commands and repos there.",
+              "zh-CN": "先在左侧栏「GitHub」登录一次，之后就能在那里管指令和仓库。"
             },
             "ownerIdentity": "platform",
             "fields": [
@@ -193,24 +193,12 @@
                 "key": "trigger",
                 "type": "string",
                 "title": {
-                  "en": "Default dispatch command (optional)",
-                  "zh-CN": "默认指派指令（可选）"
+                  "en": "Default command",
+                  "zh-CN": "默认指令"
                 },
                 "description": {
-                  "en": "Leave blank to default to /<bot-handle> (e.g. /bug). Add multiple commands and prompts in the sidebar GitHub page.",
-                  "zh-CN": "留空自动使用 /<Bot名>（如 /bug）；保存后可在左侧栏「GitHub」添加多条指令与专属提示词。"
-                }
-              },
-              {
-                "key": "note",
-                "type": "string",
-                "title": {
-                  "en": "Connection note (optional)",
-                  "zh-CN": "连接备注（可选）"
-                },
-                "description": {
-                  "en": "Optional label (e.g. Frontend). Shown in the channel status row.",
-                  "zh-CN": "可选标签（如「前端组」），会显示在渠道状态行。选仓请去左侧栏「GitHub」。"
+                  "en": "Leave blank to use /<bot-name> (e.g. /bug). Add more commands and prompts in the sidebar.",
+                  "zh-CN": "留空就用 /Bot名（如 /bug）。多条指令和提示词在左侧栏「GitHub」里配。"
                 }
               }
             ]

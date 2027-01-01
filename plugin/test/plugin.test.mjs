@@ -24,7 +24,7 @@ test('manifest cleanly separates plugin install from console (Plan A)', () => {
   const connFields = ext.botChannels[0].connection.fields
   assert.equal(connFields.some((f) => f.type === 'url' || f.type === 'secret' || f.key === 'repos'), false, 'zero URL/Token/manual repo fields in connection modal')
   assert.equal(connFields[0].key, 'trigger')
-  assert.equal(connFields[1].key, 'note')
+  assert.equal(connFields.length, 1, 'modal should only contain default command field')
   assert.equal(ext.botChannels[0].howToAsk, '/{{handle}} <task>')
   const eventsSetting = ext.settings.find((s) => s.key === 'events')
   assert.equal(eventsSetting.type, 'multiselect')

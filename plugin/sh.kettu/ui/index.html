@@ -419,24 +419,18 @@
 
     function sourceHint(bot) {
       if (!bot) return ''
-      const trig = bot.trigger ? t(` · 指派指令：${bot.trigger}`, ` · Dispatch: ${bot.trigger}`) : ''
-      if (bot.source === 'console') {
-        return (bot.mode === 'all'
-          ? t('当前监听：全部已开放组织与仓库', 'Watching: all authorized orgs and repos')
-          : t('当前监听：已为本 Bot 独立保存（支持跨组织勾选）', 'Watching: saved per Bot (cross-org enabled)')) + trig
+      if (bot.source === 'console' && bot.mode === 'list') {
+        return bot.repos.length === 0 ? t('已暂停', 'Paused') : t(`已选 ${bot.repos.length} 仓`, `${bot.repos.length} selected`)
       }
-      return t('当前监听：默认全部已开放组织与仓库', 'Watching: default (all authorized orgs and repos)') + trig
+      return t('监听全部已授权仓库', 'Watching all authorized repos')
     }
 
     function triggerSourceHint(bot) {
       if (!bot) return ''
-      const parts = []
-      if (bot.triggerSource === 'console') parts.push(t('指令已按本 Bot 单独保存（覆盖弹窗）', 'Command saved per Bot (overrides modal)'))
-      else if (bot.triggerSource === 'channel') parts.push(t('指令来自渠道弹窗', 'Command from channel modal'))
-      else parts.push(t(`指令默认 /${bot.botHandle}`, `Default /${bot.botHandle}`))
-      if (bot.requireTriggerSource === 'console') parts.push(t('开关为本 Bot 独立设置', 'Switch overridden per Bot'))
-      else parts.push(t('开关跟随插件全局默认', 'Switch follows global default'))
-      return parts.join(' · ')
+      if (bot.triggerSource === 'console' || bot.requireTriggerSource === 'console') {
+        return t('已单独保存', 'Custom')
+      }
+      return t('默认配置', 'Default')
     }
 
     function render() {
@@ -495,10 +489,10 @@
         ? `<div class="trigger-box">
             <div class="trigger-head">
               <div class="trigger-head-left">
-                <span class="trigger-label">${t('指派指令与专属提示词', 'Dispatch commands & prompts')}</span>
+                <span class="trigger-label">${t('指令', 'Commands')}</span>
                 <label class="trigger-toggle">
                   <input type="checkbox" id="trigger-req" ${trigDraft.requireTrigger ? 'checked' : ''} />
-                  <span>${t('仅含以上指令时触发此 Bot', 'Only trigger on these commands')}</span>
+                  <span>${t('只在写了指令时触发', 'Commands only')}</span>
                 </label>
               </div>
               <button class="sm" id="btn-add-rule">${t('+ 添加指令', '+ Add command')}</button>
@@ -510,7 +504,7 @@
                   const isOpen = expandedRuleIdx === idx
                   const scopeBtnLabel = ruleRepos
                     ? t(`限定 ${ruleRepos.length} 仓`, `${ruleRepos.length} repos`)
-                    : t('仓库：跟随 Bot 全部', 'Repos: all for this Bot')
+                    : t('全部仓库', 'All repos')
                   const availableInstalls = installs
                     .map((inst) => {
                       const orgName = inst.accountLogin || 'unknown'
@@ -525,9 +519,9 @@
                   const drawerHtml = isOpen
                     ? `<div class="rule-repo-drawer">
                         <div class="rule-repo-head">
-                          <span>${t('仅在勾选的仓库命中此指令（留空则跟随本 Bot 全部监听仓库）', 'Restrict this command to checked repos (empty = all Bot repos)')}</span>
+                          <span>${t('只对勾中的仓库生效，不勾就用全部', 'Leave empty for all Bot repos')}</span>
                           <div class="actions">
-                            <button class="sm" type="button" data-rule-repos-all="${idx}">${t('跟随全部', 'All Bot repos')}</button>
+                            <button class="sm" type="button" data-rule-repos-all="${idx}">${t('用全部', 'All')}</button>
                             <button class="sm" type="button" data-rule-scope-toggle="${idx}">${t('收起', 'Done')}</button>
                           </div>
                         </div>
@@ -558,7 +552,7 @@
                 <div class="rule-item">
                   <div class="rule-row">
                     <input class="trigger-input" type="text" data-rule-cmd="${idx}" maxlength="60" placeholder="/bug / /xa" value="${esc(r.command)}" />
-                    <textarea class="prompt-input" rows="1" data-rule-prompt="${idx}" maxlength="1000" placeholder="${t('专属提示词（可留空，留空则直接透传原消息）', 'Optional prompt (leave empty to pass message as-is)')}">${esc(r.prompt)}</textarea>
+                    <textarea class="prompt-input" rows="1" data-rule-prompt="${idx}" maxlength="1000" placeholder="${t('提示词（可不填）', 'Prompt (optional)')}">${esc(r.prompt)}</textarea>
                     <button class="rule-remove" type="button" data-rule-del="${idx}" title="${t('删除此指令', 'Remove')}">×</button>
                   </div>
                   <div class="rule-scope-row">
@@ -657,48 +651,48 @@
               <p class="sub">${esc(snap.relayUrl || '')}</p>
             </div>
             <div class="actions">
-              ${snap.installUrl ? `<button id="btn-install">${t('在 GitHub 增删授权', 'Manage on GitHub')}</button>` : ''}
+              ${snap.installUrl ? `<button id="btn-install">${t('管理授权', 'Manage')}</button>` : ''}
               <button id="btn-reconnect">${t('重连', 'Reconnect')}</button>
               <button id="btn-refresh">${t('刷新', 'Refresh')}</button>
-              <button id="btn-logout">${t('退出登录', 'Sign out')}</button>
+              <button id="btn-logout">${t('退出', 'Sign out')}</button>
             </div>
           </div>
           <div class="metrics">
-            <div class="metric"><div class="metric-label">${t('本机长连接', 'Local WS')}</div><div class="metric-val">${snap.wsConnected ? t('在线', 'On') : t('离线', 'Off')}</div></div>
-            <div class="metric"><div class="metric-label">${t('已绑 Bot', 'Bots')}</div><div class="metric-val">${esc(bots.length)}</div></div>
-            <div class="metric"><div class="metric-label">${t('已开放仓库', 'Authorized')}</div><div class="metric-val">${esc(allRepos.length)}</div></div>
-            <div class="metric"><div class="metric-label">${t('离线待补发', 'Queued')}</div><div class="metric-val">${esc(snap.pendingDeliveries)}</div></div>
+            <div class="metric"><div class="metric-label">${t('连接', 'Status')}</div><div class="metric-val">${snap.wsConnected ? t('在线', 'On') : t('离线', 'Off')}</div></div>
+            <div class="metric"><div class="metric-label">${t('Bot', 'Bots')}</div><div class="metric-val">${esc(bots.length)}</div></div>
+            <div class="metric"><div class="metric-label">${t('仓库', 'Repos')}</div><div class="metric-val">${esc(allRepos.length)}</div></div>
+            <div class="metric"><div class="metric-label">${t('待发', 'Queued')}</div><div class="metric-val">${esc(snap.pendingDeliveries)}</div></div>
           </div>
           <div class="global-bar">
             <label class="trigger-toggle">
               <input type="checkbox" id="global-req-trigger" ${snap.defaultRequireTrigger ? 'checked' : ''} />
-              <span>${t('全局默认：仅含指派指令时触发 Bot', 'Global default: only trigger Bots on dispatch commands')}</span>
+              <span>${t('默认只在写了指令时触发', 'Default: commands only')}</span>
             </label>
-            <span class="sub-note">${t('各 Bot 可在下方单独覆盖', 'Each Bot can override below')}</span>
+            <span class="sub-note">${t('单个 Bot 可单独改', 'Override per Bot below')}</span>
           </div>
         </div>
         ${alertHtml}
         <div class="card">
           <div class="row">
             <div>
-              <h2>${activeBot ? t(`为 @${activeBot.botHandle} 独立选择监听仓库`, `Repositories for @${activeBot.botHandle}`) : t('已开放的组织与仓库', 'Authorized orgs and repositories')}</h2>
+              <h2>${activeBot ? t(`@${activeBot.botHandle} 的指令和仓库`, `@${activeBot.botHandle}`) : t('已授权仓库', 'Authorized repos')}</h2>
               ${activeBot ? `<div class="scope-meta">${esc(sourceHint(activeBot))}</div>` : ''}
             </div>
             ${activeBot ? `<div class="actions">
-              <button class="sm" id="btn-listen-all">${t('监听全部', 'Watch all')}</button>
-              <button class="primary sm" id="btn-save-repos" ${!dirty ? 'disabled' : ''}>${t(`保存 @${activeBot.botHandle}（${selected.size}）`, `Save @${activeBot.botHandle} (${selected.size})`)}</button>
+              <button class="sm" id="btn-listen-all">${t('全选', 'All')}</button>
+              <button class="primary sm" id="btn-save-repos" ${!dirty ? 'disabled' : ''}>${t(`保存仓库 (${selected.size})`, `Save repos (${selected.size})`)}</button>
             </div>` : ''}
           </div>
           ${botTabsHtml}
           ${triggerBoxHtml}
           <div class="toolbar">
-            <input type="search" id="repo-search" placeholder="${t('搜索组织或仓库名…', 'Filter orgs or repositories…')}" value="${esc(searchQuery)}" />
+            <input type="search" id="repo-search" placeholder="${t('搜组织或仓库…', 'Filter repos…')}" value="${esc(searchQuery)}" />
             ${savedBanner ? `<span class="saved-note">${esc(savedBanner)}</span>` : ''}
           </div>
-          ${orgBoxes || `<div class="empty">${t('没有匹配的已开放仓库。', 'No matching authorized repositories.')}</div>`}
+          ${orgBoxes || `<div class="empty">${t('没有匹配的仓库。', 'No matching repos.')}</div>`}
         </div>
         <div class="card">
-          <h2>${t('最近 Webhook 投递记录', 'Recent Webhook Deliveries')}</h2>
+          <h2>${t('最近消息', 'Recent events')}</h2>
           ${eventsHtml}
         </div>
       `
