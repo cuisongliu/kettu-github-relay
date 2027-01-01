@@ -279,20 +279,25 @@ async function readCiFilterSettings() {
   }
 }
 
-/** @param {DeliveryEnvelope} delivery */
-function matchesCiFilter(delivery) {
+/** @param {DeliveryEnvelope} delivery @returns {string | null} */
+function getCiSkipReason(delivery) {
   const ev = String(delivery.event ?? '').toLowerCase()
-  if (!CI_EVENTS.has(ev)) return true
+  if (!CI_EVENTS.has(ev)) return null
   const action = String(delivery.action ?? '').toLowerCase()
   if (runtime.ciActions.length > 0 && !runtime.ciActions.includes(action)) {
-    return false
+    return `CI action "${action}" not in ciActions [${runtime.ciActions.join(', ')}]`
   }
   if (runtime.ciFailuresOnly) {
-    if (action !== 'completed') return false
+    if (action !== 'completed') return `CI action "${action}" skipped by ciFailuresOnly`
     const state = String(delivery.state ?? '').toLowerCase()
-    if (!CI_FAILURE_STATES.has(state)) return false
+    if (!CI_FAILURE_STATES.has(state)) return `CI state "${state}" skipped by ciFailuresOnly`
   }
-  return true
+  return null
+}
+
+/** @param {DeliveryEnvelope} delivery */
+function matchesCiFilter(delivery) {
+  return getCiSkipReason(delivery) === null
 }
 
 /**
@@ -1439,9 +1444,27 @@ kettu.on('network.ws.message', async ({ id, data }) => {
     commentId: delivery.commentId,
   })
 
+  const target = delivery.number > 0 ? `${delivery.repo}#${delivery.number}` : delivery.repo
+  const ciSkipReason = getCiSkipReason(delivery)
+  if (ciSkipReason) {
+    console.info(`Skipped ${delivery.event}.${delivery.action} ${target} (${ciSkipReason})`)
+    await kettu
+      .call('network.ws.send', {
+        id,
+        data: JSON.stringify({
+          type: 'ack',
+          deliveryId: delivery.deliveryId,
+          status: 'rejected',
+          reason: ciSkipReason,
+        }),
+      })
+      .catch(() => {})
+    return
+  }
+
   const matched = matchEntriesWithRule(delivery)
   if (matched.length === 0) {
-    console.warn(`No matching Bot for ${delivery.event}.${delivery.action} ${delivery.repo}#${delivery.number} (entries=${entries.size})`)
+    console.warn(`No matching Bot for ${delivery.event}.${delivery.action} ${target} (entries=${entries.size})`)
     await kettu
       .call('network.ws.send', {
         id,
