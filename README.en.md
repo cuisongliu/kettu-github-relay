@@ -6,7 +6,7 @@ Self-hosted **GitHub App + Node.js Relay Server (Sealos App Launchpad / Docker +
 
 Tracks the development plan in [Issue #1](https://github.com/cuisongliu/kettu-github-relay/issues/1).
 
-## Highlights (v0.7.4)
+## Highlights (v0.8.0)
 
 ![GitHub Relay Bot Overview](plugin/.kettu/screenshots/overview.png)
 
@@ -49,7 +49,8 @@ Install the latest GitHub Relay Bot plugin: https://github.com/cuisongliu/kettu-
    - To add/remove authorized organizations or repositories on GitHub, click **Manage on GitHub**.
 2. **Add GitHub to one or more Bots**
    - Open any Bot's **Settings › External Channels › + Connect GitHub**.
-   - Optionally enter a short **Connection note** (e.g. `Frontend`) — Kettu requires at least 1 static field on `connection` channels. No URL, Token, or manual repo typing is needed here.
+   - **Trigger command (optional)**: e.g. `/bug`, `/kettu bug`, or `!fix`. Leave empty to default to **`/{{handle}}`** (never accidentally `@mentions` GitHub users).
+   - **Connection note (optional)**: optional label (e.g. `Frontend`) displayed in the channel status row.
    - Configure **Who may ask** (`owner` / `maintainer` / `other`) and **Agent & model** as needed, then click **Save**.
 3. **Pick different repositories per Bot**
    - Return to the sidebar **GitHub** page.
@@ -57,8 +58,9 @@ Install the latest GitHub Relay Bot plugin: https://github.com/cuisongliu/kettu-
    - Each Bot's channel row immediately updates its live status and scope (`@login · owner/repo`, `all N repos`, or `paused`).
    - To pause one Bot without disconnecting it, uncheck all repos for that Bot and save — it is omitted from the server subscription until re-enabled.
 4. **Triggering & replying**
-   - Default events: `issues`, `issue_comment`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `check_run`, `workflow_run` (customizable in plugin Settings › **Events**).
-   - Mention `@handle` in an Issue/PR comment to target a specific Bot; otherwise events route to every Bot subscribed to that repository.
+   - Customize subscribed webhook events via the **Subscribed events** `multiselect` picker in plugin Settings (syncs live).
+   - Invoke a Bot using **`/<handle>`** (e.g. `/bug investigate`) or its custom trigger command (`/kettu bug`, `!fix`). Ignores code blocks, URL paths, and `@user` mentions.
+   - Toggle **Require trigger command** in plugin Settings to drop messages without a matching command.
    - When accepted, the GitHub App reacts with 👀 (`eyes`) and posts replies as `<app>[bot]`.
 
 ## Architecture

@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.8.0 - 2027-01-01
+
+- **支持按 Bot 自定义召唤指令**：在 Bot 渠道弹窗新增可选字段 `trigger`（如 `/bug`、`/kettu bug`、`!fix`），留空默认 **`/{{handle}}`**，并将 `howToAsk` 改为 **`/{{handle}} <task>`**，彻底告别误 `@` GitHub 真实账号；渠道状态行与侧栏切换胶囊同步显示该 Bot 的口令。
+- **新增「仅含召唤指令时触发 Bot」开关（`requireTrigger`）**：在插件设置页开启后仅响应包含对应口令的事件（自动忽略代码块与 URL 路径里的斜杠），过滤普通评论与噪音。
+- **服务端指令解析升级**：`server/src/protocol.mjs` 改为识别 `/kettu <handle>`、`/<handle>` 与 `!<handle>`，不再将 `@user` 误判为 Bot 召唤。
+
 ## 0.7.6 - 2027-01-01
 
 - 重新发布以恢复市场详情页自定义场景截图（overview.png）。

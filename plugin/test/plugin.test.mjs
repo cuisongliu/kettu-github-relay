@@ -20,10 +20,15 @@ test('manifest cleanly separates plugin install from console (Plan A)', () => {
   assert.ok(ext.actions.some((a) => a.id === 'open-console'), 'open-console action should be declared')
   const connFields = ext.botChannels[0].connection.fields
   assert.equal(connFields.some((f) => f.type === 'url' || f.type === 'secret' || f.key === 'repos'), false, 'zero URL/Token/manual repo fields in connection modal')
-  assert.equal(connFields[0].key, 'note')
+  assert.equal(connFields[0].key, 'trigger')
+  assert.equal(connFields[1].key, 'note')
+  assert.equal(ext.botChannels[0].howToAsk, '/{{handle}} <task>')
   const eventsSetting = ext.settings.find((s) => s.key === 'events')
   assert.equal(eventsSetting.type, 'multiselect')
   assert.equal(eventsSetting.options.length, 7)
+  const reqTrigger = ext.settings.find((s) => s.key === 'requireTrigger')
+  assert.equal(reqTrigger.type, 'boolean')
+  assert.equal(reqTrigger.default, false)
 })
 
 test('signed-out console detects OAuth readiness, cancelLogin, and open-console action', async () => {
@@ -195,6 +200,86 @@ test('different Bots select cross-org repositories independently over one shared
   assert.match(latestPluginStatus.identity.label, /跨组织/)
   assert.match(latestPluginStatus.identity.label, /sealos-apps\/manta/)
   assert.match(latestBugStatus.identity.label, /已暂停|paused/i)
+
+  await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
+  await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
+})
+
+test('custom per-Bot trigger command routes accurately and respects requireTrigger', async () => {
+  let socketId = ''
+  const plugin = loadPlugin(PLUGIN_DIR, {
+    storage: AUTH_STORAGE,
+    settings: { requireTrigger: true },
+    credentials: {
+      'conn-plugin': { trigger: '/kettu plugin', note: '' },
+      'conn-bug': { trigger: '', note: '' },
+    },
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketId = socket.id
+    },
+    botsInbound: () => ({ accepted: true, action: 'routed' }),
+  })
+
+  await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_PLUGIN })
+  await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_BUG })
+  await plugin.emit('network.ws.open', { id: socketId })
+
+  const base = {
+    type: 'delivery',
+    event: 'issue_comment',
+    action: 'created',
+    installationId: 199869985,
+    repo: 'sealos-apps/manta',
+    number: 20,
+    title: 'Trigger test',
+    state: 'open',
+    labels: [],
+    commentId: 1,
+    authorId: '4150905',
+    authorLogin: 'cuisongliu',
+    authorRole: 'owner',
+    fromBot: false,
+    mentionHandle: null,
+    url: 'https://github.com/sealos-apps/manta/issues/20#issuecomment-1',
+    createdAt: '2027-01-01T00:00:00Z',
+  }
+
+  // @bug mention or URL path or code block MUST be ignored when requireTrigger=true
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'd-at', summary: '@bug hi https://example.com/bug `/bug` ```\n/bug\n```' }),
+  })
+  assert.equal(plugin.inbounds.length, 0)
+
+  // Default /bug routes strictly to conn-bug
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'd-bug-cmd', summary: '/bug please check this build error' }),
+  })
+  assert.equal(plugin.inbounds.length, 1)
+  assert.equal(plugin.inbounds[0].connection, 'conn-bug')
+
+  // Custom /kettu plugin routes strictly to conn-plugin
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'd-plugin-cmd', summary: '/kettu plugin update manifest' }),
+  })
+  assert.equal(plugin.inbounds.length, 2)
+  assert.equal(plugin.inbounds[1].connection, 'conn-plugin')
+
+  // Verify channelStatus labels carry active trigger commands
+  const latestPluginStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-plugin' && s.state === 'connected')
+  const latestBugStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-bug' && s.state === 'connected')
+  assert.match(latestPluginStatus.identity.label, /\/kettu plugin/)
+  assert.match(latestBugStatus.identity.label, /\/bug/)
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })

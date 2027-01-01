@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "github-relay-bot",
   "displayName": "GitHub Relay Bot",
-  "version": "0.7.6",
+  "version": "0.8.0",
   "description": "GitHub webhooks via Sealos relay, OAuth, per-Bot repos.",
   "author": {
     "name": "cuisongliu"
@@ -123,6 +123,19 @@
               }
             }
           ]
+        },
+        {
+          "key": "requireTrigger",
+          "type": "boolean",
+          "default": false,
+          "title": {
+            "en": "Require trigger command",
+            "zh-CN": "仅含召唤指令时触发 Bot"
+          },
+          "description": {
+            "en": "When enabled, only events containing a Bot's trigger command (e.g. /bug) invoke it.",
+            "zh-CN": "开启后仅当标题或正文包含该 Bot 的召唤指令（如 /bug）才触发，过滤普通评论与噪音。"
+          }
         }
       ],
       "botChannels": [
@@ -137,7 +150,7 @@
             "en": "Per-Bot repo isolation with shared OAuth login and native roles.",
             "zh-CN": "共享一次 GitHub 登录，每个 Bot 独立选仓并保留角色与模型设置。"
           },
-          "howToAsk": "@{{handle}} <task>",
+          "howToAsk": "/{{handle}} <task>",
           "capabilities": {
             "direct": false,
             "group": true,
@@ -189,6 +202,18 @@
             },
             "ownerIdentity": "platform",
             "fields": [
+              {
+                "key": "trigger",
+                "type": "string",
+                "title": {
+                  "en": "Trigger command (optional)",
+                  "zh-CN": "召唤指令（可选）"
+                },
+                "description": {
+                  "en": "Command such as /bug, /kettu bug, or !fix. Empty defaults to /{{handle}} (never @mentions GitHub users).",
+                  "zh-CN": "例如 /bug、/kettu bug 或 !fix；留空默认 /{{handle}}（避免误 @ GitHub 用户）。"
+                }
+              },
               {
                 "key": "note",
                 "type": "string",

@@ -68,7 +68,7 @@ test('compactWebhookEvent trims oversized unicode payload <= 16 KB and maps role
       issue: { number: 3, title: 'Big issue', state: 'open' },
       comment: {
         id: 88,
-        body: `@dev ${'中文测试🚀'.repeat(4000)}`,
+        body: `/dev ${'中文测试🚀'.repeat(4000)}`,
         author_association: 'MEMBER',
         user: { id: 22, login: 'teammate', type: 'User' },
       },
@@ -79,7 +79,12 @@ test('compactWebhookEvent trims oversized unicode payload <= 16 KB and maps role
   assert.equal(env.authorRole, 'maintainer')
   assert.equal(env.mentionHandle, 'dev')
   assert.ok(Buffer.byteLength(JSON.stringify(env), 'utf8') <= MAX_DELIVERY_BYTES)
-  assert.equal(extractMentionHandle('```\n@skip\n``` `@skip2`'), null)
+  assert.equal(extractMentionHandle('```\n/skip\n``` `/skip2`'), null)
+  assert.equal(extractMentionHandle('@octocat please take a look'), null)
+  assert.equal(extractMentionHandle('see https://example.com/bug for details'), null)
+  assert.equal(extractMentionHandle('/kettu bug please check'), 'bug')
+  assert.equal(extractMentionHandle('!fix typo'), 'fix')
+  assert.equal(extractMentionHandle('/bugfix later'), 'bugfix')
   assert.equal(botMatchesDelivery({ repos: ['cuisongliu/kettu-github-relay'], events: ['issue_comment'] }, env), true)
 })
 

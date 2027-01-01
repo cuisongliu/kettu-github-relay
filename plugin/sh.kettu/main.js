@@ -1,12 +1,13 @@
 // @ts-check
 
 /**
- * GitHub Relay Bot plugin (v0.7.6):
+ * GitHub Relay Bot plugin (v0.8.0):
  * - Clean install: no `page: true` clutter on the plugin page and zero network calls on load.
  * - Console lives in the sidebar `GitHub` page (`sidebar.page`) and command palette (`open-console`).
  * - Sign in ONCE with GitHub OAuth (zero manual URL/Token).
- * - Add-channel modal uses a single optional `note` label (Kettu requires >= 1 static field) —
- *   all cross-org repository selection lives in the sidebar `GitHub` console per Bot.
+ * - Per-Bot configurable `trigger` command (defaults to `/<handle>`, e.g. `/bug`, `/kettu bug`, `!fix`)
+ *   plus optional `note` label — never accidentally `@mentions` GitHub users.
+ * - Optional `requireTrigger` setting drops deliveries without a matching command.
  * - Preserves Kettu's native **"谁能叫它" (roles)** and **"智能体和模型" (agent & model override)** controls.
  * - All Bots share ONE outbound multiplexed WebSocket to `https://regokokhxkvd.usw-1.sealos.app`.
  */
@@ -44,6 +45,7 @@ const MAX_DELIVERY_META = 500
  *
  * @typedef {{
  *   ref: import('../node_modules/@kettuai/plugin-api/index').BotChannelConnectionRef
+ *   trigger: string
  *   note: string
  *   knowsRoles: boolean
  *   identity: import('../node_modules/@kettuai/plugin-api/index').BotChannelIdentity
@@ -74,6 +76,7 @@ const MAX_DELIVERY_META = 500
 
 const runtime = {
   events: [...DEFAULT_EVENTS],
+  requireTrigger: false,
   hostId: 'kettu-host',
   appSlug: /** @type {string | null} */ (null),
   socketId: /** @type {string | null} */ (null),
@@ -132,6 +135,40 @@ function splitList(raw) {
 /** @param {unknown} raw */
 function normalizeNote(raw) {
   return clip(String(raw ?? '').replace(/\s+/g, ' ').trim(), 40)
+}
+
+/** @param {unknown} raw @param {string} botHandle */
+function normalizeTrigger(raw, botHandle) {
+  const cleaned = clip(String(raw ?? '').replace(/\s+/g, ' ').trim(), 60)
+  if (cleaned) return cleaned
+  const handle = String(botHandle ?? '').trim().replace(/^[@/!]+/, '')
+  return handle ? `/${handle}` : ''
+}
+
+/** @param {string} text */
+function stripCodeAndUrls(text) {
+  return String(text ?? '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`]*`/g, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+}
+
+/** @param {string} summary @param {string} title @param {string} trigger */
+function matchesTrigger(summary, title, trigger) {
+  const cmd = String(trigger ?? '').trim()
+  if (!cmd) return false
+  const haystack = stripCodeAndUrls(`${title ?? ''}\n${summary ?? ''}`)
+  const escaped = cmd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+')
+  const re = new RegExp(`(?:^|\\s)${escaped}(?:$|[^A-Za-z0-9_-])`, 'i')
+  return re.test(haystack)
+}
+
+async function readRequireTriggerSetting() {
+  try {
+    return (await kettu.call('settings.get', 'requireTrigger')) === true
+  } catch {
+    return false
+  }
 }
 
 async function readEventsSetting() {
@@ -260,14 +297,15 @@ async function hostKnowsRoles(connectionId) {
  * using the same signed-in GitHub account.
  * @param {StoredAuth} auth
  * @param {string} connectionId
+ * @param {string} trigger
  * @param {string} note
  * @param {boolean} [isZh]
  */
-function buildIdentity(auth, connectionId, note, isZh = false) {
+function buildIdentity(auth, connectionId, trigger, note, isZh = false) {
   const scope = resolveEffectiveScope(connectionId)
   const scopeLabel = formatScopeLabel(scope, isZh)
   const appPrefix = runtime.appSlug ? `${runtime.appSlug}[bot]` : `@${auth.login}`
-  const parts = [appPrefix, note, scopeLabel].filter(Boolean)
+  const parts = [appPrefix, trigger, note, scopeLabel].filter(Boolean)
   return {
     id: `relay:${auth.githubId || auth.login}:${connectionId}`,
     label: clip(parts.join(' · '), 120),
@@ -277,7 +315,7 @@ function buildIdentity(auth, connectionId, note, isZh = false) {
 /** @param {StoredAuth} auth @param {BotEntry} entry @param {boolean} isZh */
 function buildStatusDetail(auth, entry, isZh) {
   const scope = resolveEffectiveScope(entry.ref.id)
-  const parts = [`@${auth.login}`, entry.note, formatScopeLabel(scope, isZh)].filter(Boolean)
+  const parts = [`@${auth.login}`, entry.trigger, entry.note, formatScopeLabel(scope, isZh)].filter(Boolean)
   return clip(parts.join(' · '), 180)
 }
 
@@ -359,7 +397,7 @@ async function reportAllStatus(state, detail) {
   const isZh = await isAppZh()
   for (const entry of entries.values()) {
     const entryDetail = auth ? buildStatusDetail(auth, entry, isZh) : detail
-    const entryIdentity = auth ? buildIdentity(auth, entry.ref.id, entry.note, isZh) : undefined
+    const entryIdentity = auth ? buildIdentity(auth, entry.ref.id, entry.trigger, entry.note, isZh) : undefined
     if (entryIdentity) entry.identity = entryIdentity
     await reportEntryStatus(entry.ref.id, state, entryDetail, entryIdentity)
   }
@@ -485,6 +523,9 @@ function matchEntries(delivery) {
     return scope.repos.some((r) => r.toLowerCase() === wantRepo)
   })
   if (all.length === 0) return []
+  const byTrigger = all.filter((entry) => matchesTrigger(delivery.summary, delivery.title, entry.trigger))
+  if (byTrigger.length > 0) return byTrigger
+  if (runtime.requireTrigger) return []
   if (delivery.mentionHandle) {
     const byHandle = all.filter(
       (entry) => entry.ref.botHandle.toLowerCase() === delivery.mentionHandle?.toLowerCase(),
@@ -545,6 +586,7 @@ async function buildBotSummaries() {
       botId: entry.ref.botId,
       botName: entry.ref.botName,
       botHandle: entry.ref.botHandle,
+      trigger: entry.trigger,
       note: entry.note,
       mode: scope.mode,
       repos: scope.repos,
@@ -936,6 +978,7 @@ kettu.on('botChannel.test', async ({ channel, connection }) => {
       }
     }
     const creds = await kettu.call('bots.credentials', { channel: CHANNEL_ID, connection: connection.id })
+    const trigger = normalizeTrigger(creds.trigger, connection.botHandle)
     const note = normalizeNote(creds.note)
     runtime.botRepos = await readBotReposMap()
     const res = await fetchRelayState(auth.token)
@@ -953,7 +996,7 @@ kettu.on('botChannel.test', async ({ channel, connection }) => {
       (sum, item) => sum + (Array.isArray(item?.repositories) ? item.repositories.length : 0),
       0,
     )
-    return { ok: true, identity: buildIdentity(auth, connection.id, note, isZh) }
+    return { ok: true, identity: buildIdentity(auth, connection.id, trigger, note, isZh) }
   } catch (err) {
     return { ok: false, error: errorMessage(err) }
   }
@@ -974,9 +1017,11 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
     return
   }
 
+  let trigger = normalizeTrigger('', connection.botHandle)
   let note = ''
   try {
     const creds = await kettu.call('bots.credentials', { channel: CHANNEL_ID, connection: connection.id })
+    trigger = normalizeTrigger(creds.trigger, connection.botHandle)
     note = normalizeNote(creds.note)
   } catch (err) {
     await reportEntryStatus(connection.id, 'error', clip(errorMessage(err), 200))
@@ -984,6 +1029,7 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
   }
 
   runtime.events = await readEventsSetting()
+  runtime.requireTrigger = await readRequireTriggerSetting()
   runtime.botRepos = await readBotReposMap()
   try {
     const check = await fetchRelayState(auth.token)
@@ -1010,9 +1056,9 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
   }
 
   const knowsRoles = await hostKnowsRoles(connection.id)
-  const identity = buildIdentity(auth, connection.id, note, isZh)
+  const identity = buildIdentity(auth, connection.id, trigger, note, isZh)
   /** @type {BotEntry} */
-  const entry = { ref: connection, note, knowsRoles, identity }
+  const entry = { ref: connection, trigger, note, knowsRoles, identity }
   entries.set(connection.id, entry)
   if (connection.botHandle) {
     runtime.hostId = connection.botHandle.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 64)
@@ -1134,7 +1180,7 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
       const entry = entries.get(connectionId)
       const isZh = await isAppZh()
       if (entry && auth && runtime.connected && runtime.socketId) {
-        const identity = buildIdentity(auth, entry.ref.id, entry.note, isZh)
+        const identity = buildIdentity(auth, entry.ref.id, entry.trigger, entry.note, isZh)
         entry.identity = identity
         await sendHello().catch((err) => console.warn(`hello refresh failed: ${errorMessage(err)}`))
         await reportEntryStatus(entry.ref.id, 'connected', buildStatusDetail(auth, entry, isZh), identity)
@@ -1158,6 +1204,11 @@ kettu.on('action.run', async ({ action }) => {
 })
 
 kettu.on('settings.changed', async ({ key }) => {
+  if (key === 'requireTrigger') {
+    runtime.requireTrigger = await readRequireTriggerSetting()
+    console.info(`Updated requireTrigger: ${runtime.requireTrigger}`)
+    return
+  }
   if (key !== 'events') return
   runtime.events = await readEventsSetting()
   console.info(`Updated subscribed events: ${runtime.events.join(', ')}`)
