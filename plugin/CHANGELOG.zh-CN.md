@@ -1,5 +1,9 @@
 # 更新日志
 
+## 0.7.2 - 2027-01-01
+
+- 将中转服务地址与网络权限切换到 Sealos 美西区（`https://regokokhxkvd.usw-1.sealos.app`），解决 GitHub Webhook 投递到北京区跨境建连失败的问题。
+
 ## 0.7.1 - 2027-01-01
 
 - 在未设置 `OWNER_GITHUB_IDS` 的多租户中转上，当来信作者 ID 与本机已登录的 GitHub OAuth 账号一致（`delivery.authorId === auth.githubId`）时自动识别为 `owner`，避免你本人发起的 Issue/评论被误降级为 `maintainer` 或在旧宿主上被拦截。

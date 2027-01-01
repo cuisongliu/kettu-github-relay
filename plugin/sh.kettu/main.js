@@ -1,18 +1,18 @@
 // @ts-check
 
 /**
- * GitHub Relay Bot plugin (v0.7.0):
+ * GitHub Relay Bot plugin (v0.7.2):
  * - Clean install: no `page: true` clutter on the plugin page and zero network calls on load.
  * - Console lives in the sidebar `GitHub` page (`sidebar.page`) and command palette (`open-console`).
  * - Sign in ONCE with GitHub OAuth (zero manual URL/Token).
  * - Add-channel modal uses a single optional `note` label (Kettu requires >= 1 static field) —
  *   all cross-org repository selection lives in the sidebar `GitHub` console per Bot.
  * - Preserves Kettu's native **"谁能叫它" (roles)** and **"智能体和模型" (agent & model override)** controls.
- * - All Bots share ONE outbound multiplexed WebSocket to `https://stgxuaxuewyn.sealosbja.site`.
+ * - All Bots share ONE outbound multiplexed WebSocket to `https://regokokhxkvd.usw-1.sealos.app`.
  */
 
 const CHANNEL_ID = 'github'
-const RELAY_URL = 'https://stgxuaxuewyn.sealosbja.site'
+const RELAY_URL = 'https://regokokhxkvd.usw-1.sealos.app'
 const STORAGE_AUTH_KEY = 'oauth_session'
 const STORAGE_BOT_REPOS_KEY = 'bot_repos'
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/

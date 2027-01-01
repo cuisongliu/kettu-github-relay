@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2 - 2027-01-01
+
+- Switched relay endpoint and network permission to the US-West Sealos deployment (`https://regokokhxkvd.usw-1.sealos.app`) for reliable GitHub webhook delivery.
+
 ## 0.7.1 - 2027-01-01
 
 - Recognized the signed-in GitHub OAuth account (`delivery.authorId === auth.githubId`) as `owner` automatically on multi-tenant relays where `OWNER_GITHUB_IDS` is unset, preventing owner messages from being treated as `maintainer` or dropped on older hosts.
