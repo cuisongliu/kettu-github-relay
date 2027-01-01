@@ -15,6 +15,8 @@ permissions:
 jobs:
   build-and-push:
     runs-on: ubuntu-latest
+    outputs:
+      sha_image: ${{ steps.pick.outputs.sha_image }}
     steps:
       - uses: actions/checkout@v4
       - uses: docker/login-action@v3
@@ -35,3 +37,85 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+      - name: Pick immutable sha image tag
+        id: pick
+        run: |
+          SHA_IMAGE="$(printf '%s\n' "${{ steps.meta.outputs.tags }}" | grep ':sha-' | head -n 1)"
+          if [[ -z "${SHA_IMAGE}" ]]; then
+            echo "Could not find immutable :sha- tag in metadata output" >&2
+            exit 1
+          fi
+          echo "sha_image=${SHA_IMAGE}" >> "${GITHUB_OUTPUT}"
+          echo "Built immutable image: ${SHA_IMAGE}"
+
+  deploy-k8s:
+    needs: build-and-push
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-k8s-relay
+      cancel-in-progress: false
+    steps:
+      - name: Check KUBECONFIG secret
+        id: check
+        env:
+          KUBECONFIG_SECRET: ${{ secrets.KUBECONFIG }}
+        run: |
+          if [[ -z "${KUBECONFIG_SECRET}" ]]; then
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+            echo "KUBECONFIG secret is not set; skipping automatic StatefulSet rollout."
+          else
+            echo "configured=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Write kubeconfig securely
+        if: steps.check.outputs.configured == 'true'
+        env:
+          KUBECONFIG_SECRET: ${{ secrets.KUBECONFIG }}
+        run: |
+          KC="${RUNNER_TEMP}/kubeconfig"
+          umask 077
+          if printf '%s' "${KUBECONFIG_SECRET}" | grep -q 'apiVersion:'; then
+            printf '%s\n' "${KUBECONFIG_SECRET}" > "${KC}"
+          else
+            printf '%s' "${KUBECONFIG_SECRET}" | tr -d '[:space:]' | base64 --decode > "${KC}"
+          fi
+          chmod 600 "${KC}"
+          echo "KUBECONFIG=${KC}" >> "${GITHUB_ENV}"
+
+      - name: Roll out StatefulSet image
+        if: steps.check.outputs.configured == 'true'
+        env:
+          IMAGE: ${{ needs.build-and-push.outputs.sha_image }}
+          STS_NAME: ${{ vars.K8S_STS_NAME || 'kettu-github-relay' }}
+          K8S_NAMESPACE: ${{ vars.K8S_NAMESPACE }}
+          K8S_CONTAINER_NAME: ${{ vars.K8S_CONTAINER_NAME }}
+        run: |
+          set -euo pipefail
+          if ! command -v kubectl >/dev/null 2>&1; then
+            echo "kubectl not found on runner" >&2
+            exit 1
+          fi
+          NS="${K8S_NAMESPACE}"
+          if [[ -z "${NS}" ]]; then
+            NS="$(kubectl config view --minify -o jsonpath='{..namespace}')"
+          fi
+          if [[ -z "${NS}" ]]; then
+            echo "Namespace is empty; set repository variable K8S_NAMESPACE or include namespace in kubeconfig context." >&2
+            exit 1
+          fi
+          CONTAINER="${K8S_CONTAINER_NAME}"
+          if [[ -z "${CONTAINER}" ]]; then
+            CONTAINER="$(kubectl -n "${NS}" get "statefulset/${STS_NAME}" -o jsonpath='{.spec.template.spec.containers[0].name}')"
+          fi
+          if [[ -z "${CONTAINER}" ]]; then
+            echo "Could not detect container name for statefulset/${STS_NAME} in namespace ${NS}" >&2
+            exit 1
+          fi
+          echo "Updating statefulset/${STS_NAME} (ns=${NS}, container=${CONTAINER}) -> ${IMAGE}"
+          kubectl -n "${NS}" set image "statefulset/${STS_NAME}" "${CONTAINER}=${IMAGE}"
+          kubectl -n "${NS}" rollout status "statefulset/${STS_NAME}" --timeout=180s
+
+      - name: Remove temporary kubeconfig
+        if: always() && steps.check.outputs.configured == 'true'
+        run: rm -f "${RUNNER_TEMP}/kubeconfig"
