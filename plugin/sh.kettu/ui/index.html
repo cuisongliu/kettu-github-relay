@@ -96,7 +96,7 @@
       border-top: 1px solid var(--border-default, #e4e4e7);
       display: flex;
       align-items: center;
-      justify-content: space-between;
+      justify-content: flex-end;
       gap: 10px;
       flex-wrap: wrap;
       font-size: 12px;
@@ -246,9 +246,113 @@
     .rule-scope-row {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       flex-wrap: wrap;
       padding-left: 136px;
+    }
+    .rule-action-select {
+      border: 1px solid var(--border-default, #d4d4d8);
+      border-radius: 999px;
+      background: var(--bg-surface, #fff);
+      color: var(--text-primary, #18181b);
+      padding: 2px 8px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .rule-action-select.is-op {
+      border-color: var(--text-primary, #18181b);
+      font-weight: 500;
+    }
+    .rule-preset-bar {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .event-box {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: var(--bg-subtle, #f4f4f5);
+      border: 1px solid var(--border-default, #e4e4e7);
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin: 0 0 12px;
+    }
+    .event-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .event-summary {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--text-secondary, #52525b);
+    }
+    .event-body {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border-default, #e4e4e7);
+    }
+    .event-group {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .event-group-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-primary, #18181b);
+    }
+    .event-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .event-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--border-default, #d4d4d8);
+      background: var(--bg-surface, #fff);
+      font-size: 11px;
+      color: var(--text-primary, #18181b);
+      cursor: pointer;
+      user-select: none;
+    }
+    .event-chip:hover { border-color: var(--text-secondary, #a1a1aa); }
+    .event-chip input { margin: 0; accent-color: var(--text-primary, #18181b); }
+    .dedup-input {
+      width: 78px;
+      padding: 4px 8px;
+      border: 1px solid var(--border-default, #d4d4d8);
+      border-radius: 7px;
+      background: var(--bg-surface, #fff);
+      color: var(--text-primary, #18181b);
+      font-size: 12px;
+    }
+    .event-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-top: 6px;
+      border-top: 1px solid var(--border-default, #e4e4e7);
     }
     .rule-scope-btn {
       font-size: 11px;
@@ -497,7 +601,7 @@
     /** @type {Set<string> | null} */
     let draftSet = null
     let dirty = false
-    /** @type {Array<{ command: string; prompt: string; repos: string[] | null }> | null} */
+    /** @type {Array<{ command: string; prompt: string; repos: string[] | null; action: 'none' | 'assign' | 'unassign' | 'label' | 'unlabel'; roles: string[] | null }> | null} */
     let rulesDraft = null
     let reqTriggerDraft = null
     let triggerDirty = false
@@ -511,11 +615,12 @@
     let labelBanner = ''
     let savedBanner = ''
     let triggerBanner = ''
-    /** @type {Record<'assign' | 'unassign' | 'label' | 'unlabel', { commands: string; roles: string[] }> | null} */
-    let opsDraft = null
-    let opsDirty = false
-    let opsBanner = ''
-    let activeOpsPreset = null
+    /** @type {boolean} */
+    let eventBoxOpen = false
+    /** @type {{ events: string[]; ciActions: string[]; ciFailuresOnly: boolean; issueActions: string[]; prActions: string[]; eventDedupSeconds: number } | null} */
+    let eventSettingsDraft = null
+    let eventSettingsDirty = false
+    let eventSettingsBanner = ''
     /** @type {string | null} */
     let pendingAction = null
     let toastText = ''
@@ -547,43 +652,83 @@
       }, 2400)
     }
 
-    const OPS_PRESETS = {
-      recommended: {
-        assign: ['/assign', '/cc', '/owner', '/指派'],
-        unassign: ['/unassign', '/uncc', '/取消指派'],
-        label: ['/label', '/tag', '/kind', '/priority', '/area', '/标签'],
-        unlabel: ['/unlabel', '/untag', '/remove-label', '/remove-kind', '/remove-priority', '/remove-area', '/去标签'],
-      },
-      compact_en: {
-        assign: ['/assign'],
-        unassign: ['/unassign'],
-        label: ['/label'],
-        unlabel: ['/unlabel'],
-      },
-      zh_only: {
-        assign: ['/指派'],
-        unassign: ['/取消指派'],
-        label: ['/标签', '/打标签'],
-        unlabel: ['/去标签', '/删标签'],
-      },
+    const DEFAULT_EVENT_SETTINGS = {
+      events: ['issues', 'issue_comment', 'pull_request', 'pull_request_review', 'pull_request_review_comment', 'check_run', 'workflow_run'],
+      ciActions: ['completed'],
+      ciFailuresOnly: false,
+      issueActions: ['opened', 'reopened', 'labeled'],
+      prActions: ['opened', 'reopened', 'ready_for_review', 'synchronize', 'closed'],
+      eventDedupSeconds: 30,
+    }
+    const EVENT_OPTIONS = [
+      { value: 'issues', zh: 'Issue 动态', en: 'Issues' },
+      { value: 'issue_comment', zh: '评论', en: 'Comments' },
+      { value: 'pull_request', zh: 'PR', en: 'Pull requests' },
+      { value: 'pull_request_review', zh: 'PR 审查', en: 'PR reviews' },
+      { value: 'pull_request_review_comment', zh: 'PR 行内评论', en: 'Review comments' },
+      { value: 'check_run', zh: 'CI 检查', en: 'Check runs' },
+      { value: 'workflow_run', zh: 'Actions 运行', en: 'Workflow runs' },
+    ]
+    const CI_ACTION_OPTIONS = [
+      { value: 'completed', zh: '已完成', en: 'Completed' },
+      { value: 'requested', zh: '已请求', en: 'Requested' },
+      { value: 'in_progress', zh: '运行中', en: 'In progress' },
+      { value: 'created', zh: '已创建', en: 'Created' },
+      { value: 'rerequested', zh: '重新请求', en: 'Rerequested' },
+    ]
+    const ISSUE_ACTION_OPTIONS = [
+      { value: 'opened', zh: '新建', en: 'Opened' },
+      { value: 'reopened', zh: '重开', en: 'Reopened' },
+      { value: 'labeled', zh: '打标签', en: 'Labeled' },
+      { value: 'closed', zh: '关闭', en: 'Closed' },
+      { value: 'edited', zh: '编辑', en: 'Edited' },
+      { value: 'assigned', zh: '指派', en: 'Assigned' },
+      { value: 'unlabeled', zh: '移除标签', en: 'Unlabeled' },
+      { value: 'status_changed', zh: '状态变更', en: 'Status changed' },
+    ]
+    const PR_ACTION_OPTIONS = [
+      { value: 'opened', zh: '新建', en: 'Opened' },
+      { value: 'reopened', zh: '重开', en: 'Reopened' },
+      { value: 'ready_for_review', zh: '可审查', en: 'Ready' },
+      { value: 'synchronize', zh: '推送更新', en: 'Sync' },
+      { value: 'closed', zh: '关闭/合并', en: 'Closed' },
+      { value: 'labeled', zh: '打标签', en: 'Labeled' },
+      { value: 'edited', zh: '编辑', en: 'Edited' },
+    ]
+
+    function ensureEventSettingsDraft(bot) {
+      if (eventSettingsDraft !== null) return eventSettingsDraft
+      const src = (bot && bot.eventSettings) || {}
+      eventSettingsDraft = {
+        events: Array.isArray(src.events) && src.events.length > 0 ? [...src.events] : [...DEFAULT_EVENT_SETTINGS.events],
+        ciActions: Array.isArray(src.ciActions) && src.ciActions.length > 0 ? [...src.ciActions] : [...DEFAULT_EVENT_SETTINGS.ciActions],
+        ciFailuresOnly: src.ciFailuresOnly === true,
+        issueActions: Array.isArray(src.issueActions) && src.issueActions.length > 0 ? [...src.issueActions] : [...DEFAULT_EVENT_SETTINGS.issueActions],
+        prActions: Array.isArray(src.prActions) && src.prActions.length > 0 ? [...src.prActions] : [...DEFAULT_EVENT_SETTINGS.prActions],
+        eventDedupSeconds: Number.isFinite(Number(src.eventDedupSeconds)) ? Number(src.eventDedupSeconds) : DEFAULT_EVENT_SETTINGS.eventDedupSeconds,
+      }
+      return eventSettingsDraft
     }
 
-    function ensureOpsDraft(snap) {
-      if (opsDraft !== null) return opsDraft
-      const src = snap.issueOpsConfig || {}
-      const pick = (key) => {
-        const entry = src[key] || {}
-        const cmds = Array.isArray(entry.commands) ? entry.commands : OPS_PRESETS.recommended[key]
-        const roles = Array.isArray(entry.roles) ? entry.roles : ['owner', 'maintainer']
-        return { commands: cmds.join(', '), roles: [...roles] }
-      }
-      opsDraft = {
-        assign: pick('assign'),
-        unassign: pick('unassign'),
-        label: pick('label'),
-        unlabel: pick('unlabel'),
-      }
-      return opsDraft
+    const OPS_PRESETS = {
+      recommended: [
+        { action: 'assign', command: '/assign, /cc, /owner, /指派', roles: ['owner', 'maintainer'] },
+        { action: 'unassign', command: '/unassign, /uncc, /取消指派', roles: ['owner', 'maintainer'] },
+        { action: 'label', command: '/label, /tag, /kind, /priority, /area, /标签', roles: ['owner', 'maintainer'] },
+        { action: 'unlabel', command: '/unlabel, /untag, /remove-label, /remove-kind, /remove-priority, /remove-area, /去标签', roles: ['owner', 'maintainer'] },
+      ],
+      compact_en: [
+        { action: 'assign', command: '/assign', roles: ['owner', 'maintainer'] },
+        { action: 'unassign', command: '/unassign', roles: ['owner', 'maintainer'] },
+        { action: 'label', command: '/label', roles: ['owner', 'maintainer'] },
+        { action: 'unlabel', command: '/unlabel', roles: ['owner', 'maintainer'] },
+      ],
+      zh_only: [
+        { action: 'assign', command: '/指派', roles: ['owner', 'maintainer'] },
+        { action: 'unassign', command: '/取消指派', roles: ['owner', 'maintainer'] },
+        { action: 'label', command: '/标签, /打标签', roles: ['owner', 'maintainer'] },
+        { action: 'unlabel', command: '/去标签, /删标签', roles: ['owner', 'maintainer'] },
+      ],
     }
 
     const isZh = () => String(currentLocale || '').toLowerCase().startsWith('zh')
@@ -648,12 +793,22 @@
       if (rulesDraft === null) {
         const src = Array.isArray(bot.rules) && bot.rules.length > 0
           ? bot.rules
-          : [{ command: bot.trigger || `/${bot.botHandle}`, prompt: '', repos: null }]
-        rulesDraft = src.map((r) => ({
-          command: String(r.command || ''),
-          prompt: String(r.prompt || ''),
-          repos: Array.isArray(r.repos) && r.repos.length > 0 ? [...r.repos] : null,
-        }))
+          : [{ command: bot.trigger || `/${bot.botHandle}`, prompt: '', repos: null, action: 'none', roles: null }]
+        rulesDraft = src.map((r) => {
+          const action = r.action && r.action !== 'none' ? r.action : 'none'
+          const roles = Array.isArray(r.roles)
+            ? [...r.roles]
+            : action !== 'none'
+              ? ['owner', 'maintainer']
+              : null
+          return {
+            command: String(r.command || ''),
+            prompt: String(r.prompt || ''),
+            repos: Array.isArray(r.repos) && r.repos.length > 0 ? [...r.repos] : null,
+            action,
+            roles,
+          }
+        })
       }
       if (reqTriggerDraft === null) reqTriggerDraft = Boolean(bot.requireTrigger)
       return { rules: rulesDraft, requireTrigger: reqTriggerDraft }
@@ -749,6 +904,73 @@
             }
           </div>`
         : ''
+      const evDraft = ensureEventSettingsDraft(activeBot)
+      const hasEventOverride = activeBot && activeBot.eventSettingsSource === 'console'
+      const renderEventChips = (field, options, selectedList) =>
+        options
+          .map((opt) => {
+            const checked = selectedList.includes(opt.value) ? 'checked' : ''
+            return `<label class="event-chip"><input type="checkbox" data-ev-field="${field}" value="${opt.value}" ${checked} /><span>${t(opt.zh, opt.en)}</span></label>`
+          })
+          .join('')
+      const eventBoxHtml = activeBot
+        ? `<div class="event-box">
+            <div class="event-head">
+              <div class="event-summary">
+                <span class="trigger-label">${t('事件与防抖', 'Events & debounce')}</span>
+                <span class="label-chip">${t(`${evDraft.events.length} 类事件`, `${evDraft.events.length} events`)}</span>
+                <span class="label-chip">${evDraft.ciFailuresOnly ? t('CI 仅失败', 'CI failures only') : t(`CI: ${evDraft.ciActions.length}`, `CI: ${evDraft.ciActions.length}`)}</span>
+                <span class="label-chip">${t(`防抖 ${evDraft.eventDedupSeconds}s`, `Dedup ${evDraft.eventDedupSeconds}s`)}</span>
+                ${eventSettingsBanner ? `<span class="saved-note">${esc(eventSettingsBanner)}</span>` : `<span class="trigger-hint">${hasEventOverride ? t('已单独保存', 'Custom') : t('默认配置', 'Default')}</span>`}
+              </div>
+              <button class="sm" type="button" id="btn-toggle-events">${eventBoxOpen ? t('收起 ▴', 'Hide ▴') : t('展开配置 ▾', 'Configure ▾')}</button>
+            </div>
+            ${
+              eventBoxOpen
+                ? `<div class="event-body">
+                    <div class="event-group">
+                      <div class="event-group-head"><span>${t('监听事件', 'Subscribed events')}</span></div>
+                      <div class="event-chips">${renderEventChips('events', EVENT_OPTIONS, evDraft.events)}</div>
+                    </div>
+                    <div class="event-group">
+                      <div class="event-group-head">
+                        <span>${t('CI 触发时机（check_run / workflow_run）', 'CI actions (check_run / workflow_run)')}</span>
+                        <label class="trigger-toggle" style="font-weight:400">
+                          <input type="checkbox" id="ev-ci-failures-only" ${evDraft.ciFailuresOnly ? 'checked' : ''} />
+                          <span>${t('CI 仅失败时触发', 'Failures only')}</span>
+                        </label>
+                      </div>
+                      <div class="event-chips">${renderEventChips('ciActions', CI_ACTION_OPTIONS, evDraft.ciActions)}</div>
+                    </div>
+                    <div class="event-group">
+                      <div class="event-group-head"><span>${t('Issue 触发时机', 'Issue actions')}</span></div>
+                      <div class="event-chips">${renderEventChips('issueActions', ISSUE_ACTION_OPTIONS, evDraft.issueActions)}</div>
+                    </div>
+                    <div class="event-group">
+                      <div class="event-group-head"><span>${t('PR 触发时机', 'PR actions')}</span></div>
+                      <div class="event-chips">${renderEventChips('prActions', PR_ACTION_OPTIONS, evDraft.prActions)}</div>
+                    </div>
+                    <div class="event-group">
+                      <div class="event-group-head">
+                        <span>${t('同单据防抖时长（秒）', 'Duplicate debounce (seconds)')}</span>
+                        <div style="display:flex;align-items:center;gap:8px">
+                          <input class="dedup-input" type="number" id="ev-dedup-sec" min="0" max="300" step="5" value="${esc(evDraft.eventDedupSeconds)}" />
+                          <span class="trigger-hint">${t('0 关闭；人工评论不受影响', '0 off; comments never blocked')}</span>
+                        </div>
+                      </div>
+                    </div>
+                    <div class="event-foot">
+                      <span class="trigger-hint">${t('修改后实时同步到此 Bot 的中转订阅', 'Syncs live to this Bot only')}</span>
+                      <div class="actions">
+                        ${hasEventOverride ? `<button class="sm" type="button" id="btn-reset-events">${t('恢复默认', 'Reset')}</button>` : ''}
+                        <button class="primary sm" type="button" id="btn-save-events" ${!eventSettingsDirty ? 'disabled' : ''}>${t('保存事件设置', 'Save events')}</button>
+                      </div>
+                    </div>
+                  </div>`
+                : ''
+            }
+          </div>`
+        : ''
       const hasTriggerOverride = activeBot && (activeBot.triggerSource === 'console' || activeBot.requireTriggerSource === 'console')
       const triggerBoxHtml = activeBot
         ? `<div class="trigger-box">
@@ -762,9 +984,18 @@
               </div>
               <button class="sm" id="btn-add-rule">${t('+ 添加指令', '+ Add command')}</button>
             </div>
+            <div class="rule-preset-bar">
+              <span class="trigger-hint">${t('一键写入指令：', 'Quick insert:')}</span>
+              <button class="ops-preset-btn" type="button" data-rule-preset="recommended">${t('GitHub 常用全套', 'Full GitHub set')}</button>
+              <button class="ops-preset-btn" type="button" data-rule-preset="compact_en">${t('精简英文', 'Compact EN')}</button>
+              <button class="ops-preset-btn" type="button" data-rule-preset="zh_only">${t('仅中文快捷', 'Chinese only')}</button>
+            </div>
             <div class="rule-list">
               ${trigDraft.rules
                 .map((r, idx) => {
+                  const ruleAction = r.action && r.action !== 'none' ? r.action : 'none'
+                  const isOp = ruleAction !== 'none'
+                  const activeRoles = Array.isArray(r.roles) ? r.roles : ['owner', 'maintainer', 'other']
                   const ruleRepos = Array.isArray(r.repos) && r.repos.length > 0 ? r.repos : null
                   const isOpen = expandedRuleIdx === idx
                   const scopeBtnLabel = ruleRepos
@@ -813,15 +1044,29 @@
                         }
                       </div>`
                     : ''
+                  const rolePillsHtml = ['owner', 'maintainer', 'other']
+                    .map((roleId) => {
+                      const checked = activeRoles.includes(roleId) ? 'checked' : ''
+                      return `<label class="role-pill${roleId === 'other' ? ' caution' : ''}"><input type="checkbox" data-rule-role="${idx}" value="${roleId}" ${checked} /><span>${roleId}</span></label>`
+                    })
+                    .join('')
                   return `
                 <div class="rule-item">
                   <div class="rule-row">
-                    <input class="trigger-input" type="text" data-rule-cmd="${idx}" maxlength="60" placeholder="/bug / /xa" value="${esc(r.command)}" />
-                    <textarea class="prompt-input" rows="1" data-rule-prompt="${idx}" maxlength="1000" placeholder="${t('提示词（可不填）', 'Prompt (optional)')}">${esc(r.prompt)}</textarea>
+                    <input class="trigger-input" type="text" data-rule-cmd="${idx}" maxlength="${isOp ? 200 : 60}" placeholder="${isOp ? '/assign, /指派' : '/bug / /xa'}" value="${esc(r.command)}" />
+                    <textarea class="prompt-input" rows="1" data-rule-prompt="${idx}" maxlength="1000" placeholder="${isOp ? t('附加提示词（可不填，仅执行动作）', 'Optional prompt') : t('提示词（可不填）', 'Prompt (optional)')}">${esc(r.prompt)}</textarea>
                     <button class="rule-remove" type="button" data-rule-del="${idx}" title="${t('删除此指令', 'Remove')}">×</button>
                   </div>
                   <div class="rule-scope-row">
+                    <select class="rule-action-select${isOp ? ' is-op' : ''}" data-rule-action="${idx}">
+                      <option value="none" ${ruleAction === 'none' ? 'selected' : ''}>${t('普通触发', 'Trigger')}</option>
+                      <option value="assign" ${ruleAction === 'assign' ? 'selected' : ''}>${t('指派', 'Assign')}</option>
+                      <option value="unassign" ${ruleAction === 'unassign' ? 'selected' : ''}>${t('取消指派', 'Unassign')}</option>
+                      <option value="label" ${ruleAction === 'label' ? 'selected' : ''}>${t('加标签', 'Label')}</option>
+                      <option value="unlabel" ${ruleAction === 'unlabel' ? 'selected' : ''}>${t('去标签', 'Unlabel')}</option>
+                    </select>
                     <button class="rule-scope-btn ${ruleRepos ? 'scoped' : ''}" type="button" data-rule-scope-toggle="${idx}">${esc(scopeBtnLabel)} ${isOpen ? '▴' : '▾'}</button>
+                    ${rolePillsHtml}
                     ${ruleRepos ? `<span class="trigger-hint">${esc(ruleRepos.slice(0, 2).join(', '))}${ruleRepos.length > 2 ? ` +${ruleRepos.length - 2}` : ''}</span>` : ''}
                   </div>
                   ${drawerHtml}
@@ -929,10 +1174,6 @@
             <div class="metric"><div class="metric-label">${t('待发', 'Queued')}</div><div class="metric-val">${esc(snap.pendingDeliveries)}</div></div>
           </div>
           <div class="global-bar">
-            <label class="trigger-toggle">
-              <input type="checkbox" id="global-req-trigger" ${snap.defaultRequireTrigger ? 'checked' : ''} />
-              <span>${t('默认只在写了指令时触发', 'Default: commands only')}</span>
-            </label>
             <div class="reaction-controls">
               <label class="reaction-field">
                 <span>${t('接单表情', 'On accept')}</span>
@@ -974,67 +1215,13 @@
           ${botTabsHtml}
           ${triggerBoxHtml}
           ${labelBoxHtml}
+          ${eventBoxHtml}
           <div class="toolbar">
             <input type="search" id="repo-search" placeholder="${t('搜组织或仓库…', 'Filter repos…')}" value="${esc(searchQuery)}" />
             ${savedBanner ? `<span class="saved-note">${esc(savedBanner)}</span>` : ''}
           </div>
           ${orgBoxes || `<div class="empty">${t('没有匹配的仓库。', 'No matching repos.')}</div>`}
         </div>
-        ${(() => {
-          const ops = ensureOpsDraft(snap)
-          const opsMeta = [
-            { key: 'assign', zh: '指派', en: 'Assign', hintZh: '支持 /assign me', hintEn: 'Supports me' },
-            { key: 'unassign', zh: '取消指派', en: 'Unassign', hintZh: '支持 me', hintEn: 'Supports me' },
-            { key: 'label', zh: '加标签', en: 'Add label', hintZh: '空格加引号', hintEn: 'Quote spaces' },
-            { key: 'unlabel', zh: '去标签', en: 'Remove label', hintZh: '404 自动忽略', hintEn: 'Idempotent' },
-          ]
-          const roleDefs = [
-            { id: 'owner', zh: 'owner', en: 'owner', cls: '' },
-            { id: 'maintainer', zh: 'maintainer', en: 'maintainer', cls: '' },
-            { id: 'other', zh: 'other', en: 'other', cls: ' caution' },
-          ]
-          const rowsHtml = opsMeta.map((m) => {
-            const cur = ops[m.key]
-            const rolePills = roleDefs.map((r) => `
-              <label class="role-pill${r.cls}">
-                <input type="checkbox" data-ops-role="${m.key}" value="${r.id}" ${cur.roles.includes(r.id) ? 'checked' : ''} />
-                <span>${t(r.zh, r.en)}</span>
-              </label>
-            `).join('')
-            return `
-              <div class="ops-row">
-                <div class="ops-name"><strong>${t(m.zh, m.en)}</strong><span>${t(m.hintZh, m.hintEn)}</span></div>
-                <input type="text" class="ops-input" data-ops-cmd="${m.key}" value="${esc(cur.commands)}" placeholder="/cmd1, /cmd2" />
-                <div class="ops-roles">${rolePills}</div>
-              </div>
-            `
-          }).join('')
-          return `
-            <div class="card">
-              <div class="row">
-                <div>
-                  <h2>${t('快捷写指令与角色权限', 'Slash commands & role permissions')}</h2>
-                  <div class="scope-meta">${t('单条评论支持多个指令混写（如 /label bug /assign @alice /bug 排查），每条指令独立勾选可用角色。', 'Mix multiple commands in one comment; set allowed roles independently per command.')}</div>
-                </div>
-                <div class="actions">
-                  <button class="sm" id="btn-reset-ops">${t('恢复默认', 'Reset')}</button>
-                  <button class="primary sm" id="btn-save-ops" ${!opsDirty ? 'disabled' : ''}>${t('保存写指令', 'Save commands')}</button>
-                </div>
-              </div>
-              <div class="ops-presets">
-                <span class="trigger-hint">${t('一键配置：', 'Presets:')}</span>
-                <button class="ops-preset-btn${activeOpsPreset === 'recommended' ? ' active' : ''}" data-ops-preset="recommended">${t('GitHub 常用全套（推荐）', 'Full GitHub preset')}</button>
-                <button class="ops-preset-btn${activeOpsPreset === 'compact_en' ? ' active' : ''}" data-ops-preset="compact_en">${t('精简英文', 'Compact EN')}</button>
-                <button class="ops-preset-btn${activeOpsPreset === 'zh_only' ? ' active' : ''}" data-ops-preset="zh_only">${t('仅中文快捷', 'Chinese only')}</button>
-              </div>
-              <div class="ops-grid">${rowsHtml}</div>
-              <div class="ops-foot">
-                <span class="trigger-hint">${t('勾 other 表示公开仓库任何人均可修改该项，请谨慎开启。', 'Checking other allows anyone in public repos to run that command.')}</span>
-                ${opsBanner ? `<span class="saved-note">${esc(opsBanner)}</span>` : ''}
-              </div>
-            </div>
-          `
-        })()}
         <div class="card">
           <h2>${t('最近消息', 'Recent events')}</h2>
           ${eventsHtml}
@@ -1056,6 +1243,9 @@
           labelModeDraft = null
           labelDirty = false
           labelBanner = ''
+          eventSettingsDraft = null
+          eventSettingsDirty = false
+          eventSettingsBanner = ''
           savedBanner = ''
           triggerBanner = ''
           render()
@@ -1125,6 +1315,82 @@
             send({ type: 'saveBotLabels', connectionId: activeBot.connectionId, filter: null })
           }
         }
+        const btnToggleEvents = document.getElementById('btn-toggle-events')
+        if (btnToggleEvents) {
+          btnToggleEvents.onclick = () => {
+            eventBoxOpen = !eventBoxOpen
+            render()
+          }
+        }
+        const btnSaveEvents = document.getElementById('btn-save-events')
+        const btnResetEvents = document.getElementById('btn-reset-events')
+        document.querySelectorAll('input[data-ev-field]').forEach((el) => {
+          el.onchange = () => {
+            const field = el.getAttribute('data-ev-field')
+            const val = el.value
+            const cur = ensureEventSettingsDraft(activeBot)
+            if (!field || !Array.isArray(cur[field])) return
+            const set = new Set(cur[field])
+            if (el.checked) set.add(val)
+            else set.delete(val)
+            cur[field] = [...set]
+            eventSettingsDirty = true
+            eventSettingsBanner = ''
+            if (btnSaveEvents) btnSaveEvents.disabled = false
+          }
+        })
+        const evCiFail = document.getElementById('ev-ci-failures-only')
+        if (evCiFail) {
+          evCiFail.onchange = (e) => {
+            const cur = ensureEventSettingsDraft(activeBot)
+            cur.ciFailuresOnly = Boolean(e.target.checked)
+            eventSettingsDirty = true
+            eventSettingsBanner = ''
+            if (btnSaveEvents) btnSaveEvents.disabled = false
+          }
+        }
+        const evDedup = document.getElementById('ev-dedup-sec')
+        if (evDedup) {
+          evDedup.oninput = (e) => {
+            const cur = ensureEventSettingsDraft(activeBot)
+            const n = Number(e.target.value)
+            cur.eventDedupSeconds = Number.isFinite(n) ? Math.max(0, Math.min(300, Math.round(n))) : 30
+            eventSettingsDirty = true
+            eventSettingsBanner = ''
+            if (btnSaveEvents) btnSaveEvents.disabled = false
+          }
+        }
+        if (btnSaveEvents) {
+          btnSaveEvents.onclick = () => {
+            const cur = ensureEventSettingsDraft(activeBot)
+            const payload = {
+              events: [...cur.events],
+              ciActions: [...cur.ciActions],
+              ciFailuresOnly: Boolean(cur.ciFailuresOnly),
+              issueActions: [...cur.issueActions],
+              prActions: [...cur.prActions],
+              eventDedupSeconds: cur.eventDedupSeconds,
+            }
+            eventSettingsDraft = null
+            eventSettingsDirty = false
+            eventSettingsBanner = t(`已保存 @${activeBot.botHandle} 的事件与防抖`, `Saved event settings for @${activeBot.botHandle}`)
+            pendingAction = 'save-events'
+            pendingToast = eventSettingsBanner
+            render()
+            send({ type: 'saveBotEvents', connectionId: activeBot.connectionId, settings: payload })
+          }
+        }
+        if (btnResetEvents) {
+          btnResetEvents.onclick = () => {
+            eventSettingsDraft = null
+            eventSettingsDirty = false
+            eventSettingsBanner = t(`已恢复 @${activeBot.botHandle} 默认事件设置`, `Reset event settings for @${activeBot.botHandle}`)
+            pendingAction = 'reset-events'
+            pendingToast = eventSettingsBanner
+            render()
+            send({ type: 'saveBotEvents', connectionId: activeBot.connectionId, settings: null })
+          }
+        }
         const trigReq = document.getElementById('trigger-req')
         const btnAddRule = document.getElementById('btn-add-rule')
         const btnSaveTrig = document.getElementById('btn-save-trigger')
@@ -1149,12 +1415,69 @@
             if (btnSaveTrig) btnSaveTrig.disabled = false
           }
         })
+        document.querySelectorAll('button[data-rule-preset]').forEach((el) => {
+          el.onclick = () => {
+            const presetKey = el.getAttribute('data-rule-preset')
+            const preset = presetKey && OPS_PRESETS[presetKey]
+            if (!preset) return
+            if (!rulesDraft) rulesDraft = []
+            for (const item of preset) {
+              const existingIdx = rulesDraft.findIndex((r) => r.action === item.action)
+              if (existingIdx >= 0) {
+                rulesDraft[existingIdx].command = item.command
+              } else if (rulesDraft.length < 20) {
+                rulesDraft.push({
+                  command: item.command,
+                  prompt: '',
+                  repos: null,
+                  action: item.action,
+                  roles: [...item.roles],
+                })
+              }
+            }
+            triggerDirty = true
+            triggerBanner = ''
+            render()
+            showToast(t('已写入指令列表，请点「保存指令」生效', 'Inserted into rules — click Save'))
+          }
+        })
+        document.querySelectorAll('select[data-rule-action]').forEach((el) => {
+          el.onchange = (e) => {
+            const idx = Number(el.getAttribute('data-rule-action'))
+            if (!rulesDraft || !rulesDraft[idx]) return
+            const nextAction = e.target.value || 'none'
+            rulesDraft[idx].action = nextAction
+            if (nextAction !== 'none' && !Array.isArray(rulesDraft[idx].roles)) {
+              rulesDraft[idx].roles = ['owner', 'maintainer']
+            }
+            triggerDirty = true
+            triggerBanner = ''
+            render()
+          }
+        })
+        document.querySelectorAll('input[data-rule-role]').forEach((el) => {
+          el.onchange = () => {
+            const idx = Number(el.getAttribute('data-rule-role'))
+            const roleId = el.value
+            if (!rulesDraft || !rulesDraft[idx] || !roleId) return
+            const baseRoles = Array.isArray(rulesDraft[idx].roles)
+              ? rulesDraft[idx].roles
+              : ['owner', 'maintainer', 'other']
+            const nextSet = new Set(baseRoles)
+            if (el.checked) nextSet.add(roleId)
+            else nextSet.delete(roleId)
+            rulesDraft[idx].roles = ['owner', 'maintainer', 'other'].filter((r) => nextSet.has(r))
+            triggerDirty = true
+            triggerBanner = ''
+            if (btnSaveTrig) btnSaveTrig.disabled = false
+          }
+        })
         document.querySelectorAll('button[data-rule-del]').forEach((el) => {
           el.onclick = () => {
             const idx = Number(el.getAttribute('data-rule-del'))
             if (!rulesDraft) return
             rulesDraft.splice(idx, 1)
-            if (rulesDraft.length === 0) rulesDraft.push({ command: '', prompt: '', repos: null })
+            if (rulesDraft.length === 0) rulesDraft.push({ command: '', prompt: '', repos: null, action: 'none', roles: null })
             if (expandedRuleIdx === idx) expandedRuleIdx = null
             else if (expandedRuleIdx !== null && expandedRuleIdx > idx) expandedRuleIdx -= 1
             triggerDirty = true
@@ -1199,7 +1522,7 @@
           btnAddRule.onclick = () => {
             if (!rulesDraft) rulesDraft = []
             if (rulesDraft.length >= 20) return
-            rulesDraft.push({ command: '', prompt: '', repos: null })
+            rulesDraft.push({ command: '', prompt: '', repos: null, action: 'none', roles: null })
             triggerDirty = true
             triggerBanner = ''
             render()
@@ -1216,18 +1539,25 @@
         if (btnSaveTrig) {
           btnSaveTrig.onclick = () => {
             const cleaned = (rulesDraft || [])
-              .map((r) => ({
-                command: String(r.command || '').trim(),
-                prompt: String(r.prompt || '').trim(),
-                repos: Array.isArray(r.repos) && r.repos.length > 0 ? r.repos : null,
-              }))
+              .map((r) => {
+                const action = r.action && r.action !== 'none' ? r.action : 'none'
+                const item = {
+                  command: String(r.command || '').trim(),
+                  prompt: String(r.prompt || '').trim(),
+                  repos: Array.isArray(r.repos) && r.repos.length > 0 ? r.repos : null,
+                }
+                if (action !== 'none') item.action = action
+                if (Array.isArray(r.roles)) item.roles = [...r.roles]
+                return item
+              })
               .filter((r) => r.command.length > 0)
+            const nextReqTrigger = Boolean(reqTriggerDraft)
             triggerDirty = false
             rulesDraft = null
             reqTriggerDraft = null
             expandedRuleIdx = null
             triggerBanner = cleaned.length > 0
-              ? t(`已保存 @${activeBot.botHandle} 的 ${cleaned.length} 条指派指令`, `Saved ${cleaned.length} command rules for @${activeBot.botHandle}`)
+              ? t(`已保存 @${activeBot.botHandle} 的 ${cleaned.length} 条指令`, `Saved ${cleaned.length} command rules for @${activeBot.botHandle}`)
               : t(`已清空自定义指令，恢复 @${activeBot.botHandle} 默认`, `Cleared custom rules; restored @${activeBot.botHandle} default`)
             pendingAction = 'save-trigger'
             pendingToast = triggerBanner
@@ -1236,7 +1566,7 @@
               type: 'saveBotTrigger',
               connectionId: activeBot.connectionId,
               rules: cleaned.length > 0 ? cleaned : null,
-              requireTrigger: Boolean(reqTriggerDraft),
+              requireTrigger: nextReqTrigger,
             })
           }
         }
@@ -1317,92 +1647,10 @@
         }
       }
 
-      const btnSaveOps = document.getElementById('btn-save-ops')
-      const btnResetOps = document.getElementById('btn-reset-ops')
-      document.querySelectorAll('button[data-ops-preset]').forEach((el) => {
-        el.onclick = () => {
-          const presetKey = el.getAttribute('data-ops-preset')
-          const preset = presetKey && OPS_PRESETS[presetKey]
-          if (!preset) return
-          const cur = ensureOpsDraft(snap)
-          for (const k of ['assign', 'unassign', 'label', 'unlabel']) {
-            cur[k].commands = preset[k].join(', ')
-          }
-          activeOpsPreset = presetKey
-          opsDirty = true
-          opsBanner = ''
-          render()
-          showToast(t('已填入预设指令，请点「保存写指令」生效', 'Preset loaded — click Save commands'))
-        }
-      })
-      document.querySelectorAll('input[data-ops-cmd]').forEach((el) => {
-        el.oninput = (e) => {
-          const k = el.getAttribute('data-ops-cmd')
-          if (!opsDraft || !k || !opsDraft[k]) return
-          opsDraft[k].commands = e.target.value
-          activeOpsPreset = null
-          opsDirty = true
-          opsBanner = ''
-          if (btnSaveOps) btnSaveOps.disabled = false
-        }
-      })
-      document.querySelectorAll('input[data-ops-role]').forEach((el) => {
-        el.onchange = () => {
-          const k = el.getAttribute('data-ops-role')
-          const role = el.value
-          if (!opsDraft || !k || !opsDraft[k] || !role) return
-          const next = new Set(opsDraft[k].roles)
-          if (el.checked) next.add(role)
-          else next.delete(role)
-          opsDraft[k].roles = ['owner', 'maintainer', 'other'].filter((r) => next.has(r))
-          opsDirty = true
-          opsBanner = ''
-          if (btnSaveOps) btnSaveOps.disabled = false
-        }
-      })
-      if (btnSaveOps) {
-        btnSaveOps.onclick = () => {
-          const cur = ensureOpsDraft(snap)
-          const parseCmds = (s) => String(s || '').split(/[,，;\s]+/).map((x) => x.trim()).filter(Boolean)
-          const config = {
-            assign: { commands: parseCmds(cur.assign.commands), roles: [...cur.assign.roles] },
-            unassign: { commands: parseCmds(cur.unassign.commands), roles: [...cur.unassign.roles] },
-            label: { commands: parseCmds(cur.label.commands), roles: [...cur.label.roles] },
-            unlabel: { commands: parseCmds(cur.unlabel.commands), roles: [...cur.unlabel.roles] },
-          }
-          opsDraft = null
-          opsDirty = false
-          activeOpsPreset = null
-          opsBanner = t('已保存写指令与角色配置', 'Saved command aliases & roles')
-          pendingAction = 'save-ops'
-          pendingToast = opsBanner
-          render()
-          send({ type: 'saveIssueOpsConfig', config })
-        }
-      }
-      if (btnResetOps) {
-        btnResetOps.onclick = () => {
-          opsDraft = null
-          opsDirty = false
-          activeOpsPreset = null
-          opsBanner = t('已恢复默认写指令与角色', 'Reset commands & roles to defaults')
-          pendingAction = 'reset-ops'
-          pendingToast = opsBanner
-          render()
-          send({ type: 'saveIssueOpsConfig', config: null })
-        }
-      }
       const btnInstall = document.getElementById('btn-install')
       if (btnInstall && snap.installUrl) btnInstall.onclick = () => {
         showToast(t('正在浏览器打开 GitHub 授权页…', 'Opening GitHub authorization…'))
         send({ type: 'openUrl', url: snap.installUrl })
-      }
-      const globalReq = document.getElementById('global-req-trigger')
-      if (globalReq) {
-        globalReq.onchange = (e) => {
-          pendingToast = e.target.checked ? t('已设为默认仅指令触发', 'Default: commands only') : t('已设为默认全量触发', 'Default: all events')
-          send({ type: 'saveGlobalDefaults', requireTrigger: Boolean(e.target.checked) })
-        }
       }
       const selAccReaction = document.getElementById('sel-acc-reaction')
       if (selAccReaction) {
@@ -1421,9 +1669,9 @@
       const btnReconnect = document.getElementById('btn-reconnect')
       if (btnReconnect) btnReconnect.onclick = () => { loading = true; pendingAction = 'reconnect'; pendingToast = t('已发起重连', 'Reconnected'); render(); send({ type: 'reconnect' }) }
       const btnRefresh = document.getElementById('btn-refresh')
-      if (btnRefresh) btnRefresh.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; expandedRuleIdx = null; labelInputDraft = null; labelModeDraft = null; labelDirty = false; opsDraft = null; opsDirty = false; activeOpsPreset = null; savedBanner = ''; triggerBanner = ''; labelBanner = ''; opsBanner = ''; loading = true; pendingAction = 'refresh'; pendingToast = t('已刷新最新状态', 'Refreshed'); render(); send({ type: 'load' }) }
+      if (btnRefresh) btnRefresh.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; expandedRuleIdx = null; labelInputDraft = null; labelModeDraft = null; labelDirty = false; eventSettingsDraft = null; eventSettingsDirty = false; savedBanner = ''; triggerBanner = ''; labelBanner = ''; eventSettingsBanner = ''; loading = true; pendingAction = 'refresh'; pendingToast = t('已刷新最新状态', 'Refreshed'); render(); send({ type: 'load' }) }
       const btnLogout = document.getElementById('btn-logout')
-      if (btnLogout) btnLogout.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; expandedRuleIdx = null; labelInputDraft = null; labelModeDraft = null; labelDirty = false; opsDraft = null; opsDirty = false; activeOpsPreset = null; savedBanner = ''; triggerBanner = ''; labelBanner = ''; opsBanner = ''; loading = true; pendingAction = 'logout'; pendingToast = t('已退出登录', 'Signed out'); render(); send({ type: 'logout' }) }
+      if (btnLogout) btnLogout.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; expandedRuleIdx = null; labelInputDraft = null; labelModeDraft = null; labelDirty = false; eventSettingsDraft = null; eventSettingsDirty = false; savedBanner = ''; triggerBanner = ''; labelBanner = ''; eventSettingsBanner = ''; loading = true; pendingAction = 'logout'; pendingToast = t('已退出登录', 'Signed out'); render(); send({ type: 'logout' }) }
     }
 
     if (typeof kettu !== 'undefined') {
@@ -1442,8 +1690,8 @@
             labelInputDraft = null
             labelModeDraft = null
           }
-          if (!opsDirty) {
-            opsDraft = null
+          if (!eventSettingsDirty) {
+            eventSettingsDraft = null
           }
           render()
           if (pendingToast) {

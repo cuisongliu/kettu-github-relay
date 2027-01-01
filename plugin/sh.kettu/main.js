@@ -21,6 +21,7 @@ const STORAGE_BOT_REPOS_KEY = 'bot_repos'
 const STORAGE_BOT_TRIGGERS_KEY = 'bot_triggers'
 const STORAGE_BOT_COMMAND_RULES_KEY = 'bot_command_rules'
 const STORAGE_BOT_LABEL_FILTERS_KEY = 'bot_label_filters'
+const STORAGE_BOT_EVENT_SETTINGS_KEY = 'bot_event_settings'
 const STORAGE_BOT_REQ_TRIGGER_KEY = 'bot_require_trigger'
 const STORAGE_KNOWN_CONNECTIONS_KEY = 'known_connections'
 const STORAGE_DELIVERY_META_KEY = 'delivery_meta'
@@ -63,6 +64,7 @@ const MAX_ISSUE_OP_ITEMS = 10
 const MAX_PENDING_ISSUE_OPS = 100
 const DEFAULT_ISSUE_OPS_ALLOWED_ROLES = ['owner', 'maintainer']
 const VALID_ISSUE_OPS_ROLES = new Set(['owner', 'maintainer', 'other'])
+const VALID_RULE_ACTIONS = new Set(['none', 'assign', 'unassign', 'label', 'unlabel'])
 const DEFAULT_ASSIGN_COMMANDS = ['/assign', '/cc', '/owner', '/指派']
 const DEFAULT_UNASSIGN_COMMANDS = ['/unassign', '/uncc', '/取消指派']
 const DEFAULT_LABEL_COMMANDS = ['/label', '/tag', '/kind', '/priority', '/area', '/标签']
@@ -93,8 +95,17 @@ const MAX_PERSISTED_DELIVERY_META = 200
  *   login: string
  * }} StoredAuth
  *
- * @typedef {{ command: string; prompt: string; repos: string[] | null }} BotCommandRule
+ * @typedef {'none' | 'assign' | 'unassign' | 'label' | 'unlabel'} BotRuleAction
+ * @typedef {{ command: string; prompt: string; repos: string[] | null; action?: BotRuleAction; roles?: string[] | null }} BotCommandRule
  * @typedef {{ labels: string[]; mode: 'or' | 'and' }} BotLabelFilter
+ * @typedef {{
+ *   events: string[]
+ *   ciActions: string[]
+ *   ciFailuresOnly: boolean
+ *   issueActions: string[]
+ *   prActions: string[]
+ *   eventDedupSeconds: number
+ * }} BotEventSettings
  *
  * @typedef {{
  *   ref: import('../node_modules/@kettuai/plugin-api/index').BotChannelConnectionRef
@@ -171,8 +182,12 @@ const runtime = {
   botTriggers: /** @type {Record<string, string>} */ ({}),
   /** @type {Record<string, BotCommandRule[]>} Per-connection console multi-command rules with optional prompts. */
   botCommandRules: /** @type {Record<string, BotCommandRule[]>} */ ({}),
+  /** @type {boolean} True only when legacy `issue_ops_config` was explicitly persisted in storage. */
+  hasLegacyIssueOpsConfig: false,
   /** @type {Record<string, BotLabelFilter>} Per-connection label filter (multiple labels, OR/AND). */
   botLabelFilters: /** @type {Record<string, BotLabelFilter>} */ ({}),
+  /** @type {Record<string, BotEventSettings>} Per-connection event subscription, action filters, and debounce settings. */
+  botEventSettings: /** @type {Record<string, BotEventSettings>} */ ({}),
   /** @type {Record<string, boolean>} Per-connection console `requireTrigger` override. */
   botRequireTrigger: /** @type {Record<string, boolean>} */ ({}),
   /** @type {number} Last known count of authorized repos from `/v1/state` (for status display). */
@@ -388,11 +403,13 @@ async function readIssueOpsConfig() {
       runtime.unlabelCommands = ul.commands
       runtime.issueOpsRoles = { assign: a.roles, unassign: u.roles, label: l.roles, unlabel: ul.roles }
       runtime.issueOpsAllowedRoles = legacyRoles
+      runtime.hasLegacyIssueOpsConfig = true
       return
     }
   } catch {
     // Ignore storage read failure.
   }
+  runtime.hasLegacyIssueOpsConfig = false
   runtime.assignCommands = [...DEFAULT_ASSIGN_COMMANDS]
   runtime.unassignCommands = [...DEFAULT_UNASSIGN_COMMANDS]
   runtime.labelCommands = [...DEFAULT_LABEL_COMMANDS]
@@ -433,6 +450,7 @@ async function saveIssueOpsConfig(raw) {
     label: next.label.roles,
     unlabel: next.unlabel.roles,
   }
+  runtime.hasLegacyIssueOpsConfig = true
   await kettu.call('storage.set', STORAGE_ISSUE_OPS_CONFIG_KEY, next)
 }
 
@@ -461,37 +479,116 @@ async function readEventFilterSettings() {
   }
 }
 
-/** @param {DeliveryEnvelope} delivery @returns {string | null} */
-function getCiSkipReason(delivery) {
+/** @param {unknown} raw @param {string[]} fallback @returns {string[]} */
+function normalizeEventNameList(raw, fallback) {
+  const items = Array.isArray(raw) ? raw.map((v) => String(v)) : splitList(String(raw ?? ''))
+  const parsed = items
+    .map((e) => e.trim().toLowerCase())
+    .filter((e) => /^[a-z0-9_]+$/.test(e))
+  return parsed.length > 0 ? [...new Set(parsed)] : [...fallback]
+}
+
+/** @returns {BotEventSettings} */
+function getGlobalDefaultEventSettings() {
+  return {
+    events: [...runtime.events],
+    ciActions: [...runtime.ciActions],
+    ciFailuresOnly: runtime.ciFailuresOnly === true,
+    issueActions: [...runtime.issueActions],
+    prActions: [...runtime.prActions],
+    eventDedupSeconds: runtime.eventDedupSeconds,
+  }
+}
+
+/** @param {unknown} raw @param {BotEventSettings} [fallback] @returns {BotEventSettings} */
+function normalizeBotEventSettings(raw, fallback = getGlobalDefaultEventSettings()) {
+  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? /** @type {Record<string, unknown>} */ (raw) : {}
+  let dedupSeconds = fallback.eventDedupSeconds
+  if (obj.eventDedupSeconds !== undefined && obj.eventDedupSeconds !== null && obj.eventDedupSeconds !== '') {
+    const n = Number(obj.eventDedupSeconds)
+    dedupSeconds = Number.isFinite(n)
+      ? Math.max(0, Math.min(MAX_EVENT_DEDUP_SECONDS, Math.round(n)))
+      : fallback.eventDedupSeconds
+  }
+  return {
+    events: obj.events !== undefined ? normalizeEventNameList(obj.events, fallback.events) : [...fallback.events],
+    ciActions: obj.ciActions !== undefined ? normalizeEventNameList(obj.ciActions, fallback.ciActions) : [...fallback.ciActions],
+    ciFailuresOnly: typeof obj.ciFailuresOnly === 'boolean' ? obj.ciFailuresOnly : fallback.ciFailuresOnly === true,
+    issueActions: obj.issueActions !== undefined ? normalizeEventNameList(obj.issueActions, fallback.issueActions) : [...fallback.issueActions],
+    prActions: obj.prActions !== undefined ? normalizeEventNameList(obj.prActions, fallback.prActions) : [...fallback.prActions],
+    eventDedupSeconds: dedupSeconds,
+  }
+}
+
+/** @returns {Promise<Record<string, BotEventSettings>>} */
+async function readBotEventSettingsMap() {
+  try {
+    const raw = await kettu.call('storage.get', STORAGE_BOT_EVENT_SETTINGS_KEY)
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const defaults = getGlobalDefaultEventSettings()
+      /** @type {Record<string, BotEventSettings>} */
+      const out = {}
+      for (const [k, v] of Object.entries(raw)) {
+        if (!v || typeof v !== 'object' || Array.isArray(v)) continue
+        out[k] = normalizeBotEventSettings(v, defaults)
+      }
+      return out
+    }
+  } catch {
+    // Ignore storage read failure.
+  }
+  return {}
+}
+
+/** @param {string} connectionId @param {unknown} nextSettings */
+async function saveBotEventSettings(connectionId, nextSettings) {
+  const next = await readBotEventSettingsMap()
+  if (nextSettings === null || nextSettings === undefined) {
+    delete next[connectionId]
+  } else {
+    next[connectionId] = normalizeBotEventSettings(nextSettings)
+  }
+  runtime.botEventSettings = next
+  await kettu.call('storage.set', STORAGE_BOT_EVENT_SETTINGS_KEY, next)
+}
+
+/** @param {string} connectionId @returns {{ settings: BotEventSettings; source: 'console' | 'default' }} */
+function resolveEffectiveEventSettings(connectionId) {
+  if (Object.prototype.hasOwnProperty.call(runtime.botEventSettings, connectionId)) {
+    return { settings: runtime.botEventSettings[connectionId], source: 'console' }
+  }
+  return { settings: getGlobalDefaultEventSettings(), source: 'default' }
+}
+
+/** @param {DeliveryEnvelope} delivery @param {BotEventSettings} [cfg] @returns {string | null} */
+function getEventSkipReason(delivery, cfg = getGlobalDefaultEventSettings()) {
   const ev = String(delivery.event ?? '').toLowerCase()
   const action = String(delivery.action ?? '').toLowerCase()
+  if (cfg.events.length > 0 && !cfg.events.includes(ev)) {
+    return `event "${ev}" not in events [${cfg.events.join(', ')}]`
+  }
   if (CI_EVENTS.has(ev)) {
-    if (runtime.ciActions.length > 0 && !runtime.ciActions.includes(action)) {
-      return `CI action "${action}" not in ciActions [${runtime.ciActions.join(', ')}]`
+    if (cfg.ciActions.length > 0 && !cfg.ciActions.includes(action)) {
+      return `CI action "${action}" not in ciActions [${cfg.ciActions.join(', ')}]`
     }
-    if (runtime.ciFailuresOnly) {
+    if (cfg.ciFailuresOnly) {
       if (action !== 'completed') return `CI action "${action}" skipped by ciFailuresOnly`
       const state = String(delivery.state ?? '').toLowerCase()
       if (!CI_FAILURE_STATES.has(state)) return `CI state "${state}" skipped by ciFailuresOnly`
     }
     return null
   }
-  if (ev === 'issues' && runtime.issueActions.length > 0 && !runtime.issueActions.includes(action)) {
-    return `issue action "${action}" not in issueActions [${runtime.issueActions.join(', ')}]`
+  if (ev === 'issues' && cfg.issueActions.length > 0 && !cfg.issueActions.includes(action)) {
+    return `issue action "${action}" not in issueActions [${cfg.issueActions.join(', ')}]`
   }
-  if (ev === 'pull_request' && runtime.prActions.length > 0 && !runtime.prActions.includes(action)) {
-    return `PR action "${action}" not in prActions [${runtime.prActions.join(', ')}]`
+  if (ev === 'pull_request' && cfg.prActions.length > 0 && !cfg.prActions.includes(action)) {
+    return `PR action "${action}" not in prActions [${cfg.prActions.join(', ')}]`
   }
   return null
 }
 
-/** @param {DeliveryEnvelope} delivery */
-function matchesCiFilter(delivery) {
-  return getCiSkipReason(delivery) === null
-}
-
 function pruneEventDedupState(now = Date.now()) {
-  const maxAgeMs = Math.max(runtime.eventDedupSeconds, MAX_EVENT_DEDUP_SECONDS) * 1000
+  const maxAgeMs = MAX_EVENT_DEDUP_SECONDS * 1000
   for (const [key, ts] of eventDedupState.entries()) {
     if (!Number.isFinite(ts) || now - ts > maxAgeMs) {
       eventDedupState.delete(key)
@@ -535,12 +632,12 @@ function makeDedupKey(connectionId, threadKey) {
   return `${connectionId}:${String(threadKey).toLowerCase()}`
 }
 
-/** @param {string} connectionId @param {string} threadKey @param {number} [now] */
-function isEventDeduped(connectionId, threadKey, now = Date.now()) {
-  if (runtime.eventDedupSeconds <= 0) return false
+/** @param {string} connectionId @param {string} threadKey @param {number} dedupSeconds @param {number} [now] */
+function isEventDeduped(connectionId, threadKey, dedupSeconds, now = Date.now()) {
+  if (dedupSeconds <= 0) return false
   const ts = eventDedupState.get(makeDedupKey(connectionId, threadKey))
   if (!ts) return false
-  return now - ts < runtime.eventDedupSeconds * 1000
+  return now - ts < dedupSeconds * 1000
 }
 
 /**
@@ -642,6 +739,7 @@ async function ensureRestored() {
       runtime.botTriggers = await readBotTriggersMap()
       runtime.botCommandRules = await readBotCommandRulesMap()
       runtime.botLabelFilters = await readBotLabelFiltersMap()
+      runtime.botEventSettings = await readBotEventSettingsMap()
       runtime.botRequireTrigger = await readBotRequireTriggerMap()
 
       const isZh = await isAppZh()
@@ -863,16 +961,28 @@ function normalizeCommandRules(raw) {
   const seen = new Set()
   for (const item of raw) {
     if (!item || typeof item !== 'object') continue
-    const command = clip(String(item.command ?? '').replace(/\s+/g, ' ').trim(), 60)
+    const rawAction = String(item.action ?? 'none').trim().toLowerCase()
+    const action = /** @type {BotRuleAction} */ (VALID_RULE_ACTIONS.has(rawAction) ? rawAction : 'none')
+    const maxCmdLen = action === 'none' ? 60 : 200
+    const command = clip(String(item.command ?? '').replace(/\s+/g, ' ').trim(), maxCmdLen)
     if (!command) continue
-    const key = command.toLowerCase()
+    const key = `${action}:${command.toLowerCase()}`
     if (seen.has(key)) continue
     seen.add(key)
     const prompt = clip(String(item.prompt ?? '').trim(), MAX_COMMAND_PROMPT_CHARS)
     const repos = Array.isArray(item.repos)
       ? [...new Set(item.repos.map((r) => String(r).trim()).filter((r) => REPO_PATTERN.test(r)))]
       : null
-    out.push({ command, prompt, repos: repos && repos.length > 0 ? repos : null })
+    const roles = Array.isArray(item.roles)
+      ? normalizeOpsRoles(item.roles)
+      : action !== 'none'
+        ? [...DEFAULT_ISSUE_OPS_ALLOWED_ROLES]
+        : null
+    /** @type {BotCommandRule} */
+    const rule = { command, prompt, repos: repos && repos.length > 0 ? repos : null }
+    if (action !== 'none') rule.action = action
+    if (roles !== null) rule.roles = roles
+    out.push(rule)
     if (out.length >= MAX_COMMAND_RULES) break
   }
   return out
@@ -1288,7 +1398,7 @@ async function sendHello() {
       handle: entry.ref.botHandle,
       name: entry.ref.botName,
       repos: scope.mode === 'all' ? [] : scope.repos,
-      events: runtime.events,
+      events: resolveEffectiveEventSettings(entry.ref.id).settings.events,
     })
   }
   await kettu.call('network.ws.send', {
@@ -1360,26 +1470,36 @@ function escapeRegExp(text) {
 }
 
 /**
- * Parses configurable assign / unassign / label / unlabel slash commands from a comment or issue body.
- * Supports multiple aliases (including Unicode commands like `/指派`, `/标签`) and `/assign me` shorthand.
  * @param {string} rawText
- * @param {string} [authorLogin]
+ * @param {string} authorLogin
+ * @param {string} effectiveRole
+ * @param {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[] }>} bindings
  */
-function parseIssueOps(rawText, authorLogin = '') {
+function parseIssueOpsFromBindings(rawText, authorLogin, effectiveRole, bindings) {
   const addAssignees = /** @type {string[]} */ ([])
   const removeAssignees = /** @type {string[]} */ ([])
   const addLabels = /** @type {string[]} */ ([])
   const removeLabels = /** @type {string[]} */ ([])
+  const deniedKinds = /** @type {string[]} */ ([])
 
-  /** @type {Map<string, 'assign' | 'unassign' | 'label' | 'unlabel'>} */
+  /** @type {Map<string, Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; roles: string[] }>>} */
   const aliasMap = new Map()
-  for (const c of runtime.assignCommands) aliasMap.set(c.toLowerCase(), 'assign')
-  for (const c of runtime.unassignCommands) aliasMap.set(c.toLowerCase(), 'unassign')
-  for (const c of runtime.labelCommands) aliasMap.set(c.toLowerCase(), 'label')
-  for (const c of runtime.unlabelCommands) aliasMap.set(c.toLowerCase(), 'unlabel')
+  for (const b of bindings) {
+    for (const c of b.aliases) {
+      const k = c.toLowerCase()
+      const list = aliasMap.get(k) || []
+      list.push({ action: b.action, roles: b.roles })
+      aliasMap.set(k, list)
+    }
+  }
   const allAliases = [...aliasMap.keys()].sort((a, b) => b.length - a.length)
   if (allAliases.length === 0) {
-    return { hasOps: false, ops: { addAssignees, removeAssignees, addLabels, removeLabels }, remainingText: String(rawText ?? '').trim() }
+    return {
+      hasOps: false,
+      deniedKinds,
+      ops: { addAssignees, removeAssignees, addLabels, removeLabels },
+      remainingText: String(rawText ?? '').trim(),
+    }
   }
 
   /** @param {string[]} list @param {string[]} opposite @param {string} value @param {boolean} isLogin */
@@ -1412,14 +1532,24 @@ function parseIssueOps(rawText, authorLogin = '') {
   const remainingLines = /** @type {string[]} */ ([])
   const escapedAliases = allAliases.map(escapeRegExp).join('|')
   const cmdRe = new RegExp(`(?:^|(?<=\\s))(${escapedAliases})(?=\\s|$)([\\s\\S]*?)(?=\\s\\/[^\\s]|$)`, 'gi')
+  let sawAnyMatchedCmd = false
 
   for (const line of lines) {
     let lineRemainder = line
     const matches = [...line.matchAll(cmdRe)]
     if (matches.length > 0) {
       for (const m of matches) {
-        const opType = aliasMap.get(m[1].toLowerCase())
+        const candidates = aliasMap.get(m[1].toLowerCase()) || []
         const args = tokenizeArgs(m[2] ?? '')
+        if (candidates.length === 0) continue
+        sawAnyMatchedCmd = true
+        const allowed = candidates.find((c) => c.roles.includes(effectiveRole))
+        if (!allowed) {
+          const kind = candidates[0].action
+          if (!deniedKinds.includes(kind)) deniedKinds.push(kind)
+          continue
+        }
+        const opType = allowed.action
         if (opType === 'assign') {
           for (const a of args) {
             const targetUser = a.toLowerCase() === 'me' && authorLogin ? authorLogin : a
@@ -1442,15 +1572,58 @@ function parseIssueOps(rawText, authorLogin = '') {
   }
 
   const hasOps =
+    sawAnyMatchedCmd ||
     addAssignees.length > 0 ||
     removeAssignees.length > 0 ||
     addLabels.length > 0 ||
     removeLabels.length > 0
   return {
     hasOps,
+    deniedKinds,
     ops: { addAssignees, removeAssignees, addLabels, removeLabels },
     remainingText: remainingLines.join('\n').trim(),
   }
+}
+
+/**
+ * Collects explicit write-action rule bindings for this delivery from active Bot rules.
+ * Falls back to legacy `issue_ops_config` ONLY if that key was explicitly persisted and no Bot defines action rules.
+ * @param {DeliveryEnvelope} delivery
+ * @returns {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[] }>}
+ */
+function collectIssueOpsBindings(delivery) {
+  const wantRepo = delivery.repo.toLowerCase()
+  /** @type {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[] }>} */
+  const bindings = []
+  let hasAnyExplicitActionRule = false
+
+  for (const entry of entries.values()) {
+    const scope = resolveEffectiveScope(entry.ref.id)
+    const repoOk = scope.mode === 'all' || scope.repos.some((r) => r.toLowerCase() === wantRepo)
+    if (!repoOk) continue
+    for (const rule of entry.rules) {
+      const act = rule.action
+      if (act !== 'assign' && act !== 'unassign' && act !== 'label' && act !== 'unlabel') continue
+      hasAnyExplicitActionRule = true
+      if (Array.isArray(rule.repos) && rule.repos.length > 0) {
+        if (!rule.repos.some((r) => r.toLowerCase() === wantRepo)) continue
+      }
+      const aliases = normalizeSlashCommandList(rule.command, [])
+      if (aliases.length === 0) continue
+      const roles = Array.isArray(rule.roles) ? rule.roles : [...DEFAULT_ISSUE_OPS_ALLOWED_ROLES]
+      bindings.push({ action: act, aliases, roles })
+    }
+  }
+
+  if (bindings.length > 0 || hasAnyExplicitActionRule) return bindings
+  if (!runtime.hasLegacyIssueOpsConfig) return []
+
+  return [
+    { action: 'assign', aliases: runtime.assignCommands, roles: runtime.issueOpsRoles.assign },
+    { action: 'unassign', aliases: runtime.unassignCommands, roles: runtime.issueOpsRoles.unassign },
+    { action: 'label', aliases: runtime.labelCommands, roles: runtime.issueOpsRoles.label },
+    { action: 'unlabel', aliases: runtime.unlabelCommands, roles: runtime.issueOpsRoles.unlabel },
+  ]
 }
 
 /** @param {{ applied?: Record<string, string[]>; errors?: string[] }} res @param {boolean} isZh */
@@ -1483,19 +1656,24 @@ function formatIssueOpsReceipt(res, isZh) {
 
 /**
  * @param {DeliveryEnvelope} delivery
- * @returns {Array<{ entry: BotEntry; rule: BotCommandRule | null; rules: BotCommandRule[] }>}
+ * @returns {{ matches: Array<{ entry: BotEntry; rule: BotCommandRule | null; rules: BotCommandRule[]; eventSettings: BotEventSettings }>; skipReasons: string[] }}
  */
 function matchEntriesWithRule(delivery) {
   const wantRepo = delivery.repo.toLowerCase()
-  const wantEvent = delivery.event.toLowerCase()
-  const eventOk = runtime.events.length === 0 || runtime.events.some((ev) => ev.toLowerCase() === wantEvent)
-  if (!eventOk) return []
-  if (!matchesCiFilter(delivery)) return []
+  const effectiveRole = delivery.authorRole
+  /** @type {string[]} */
+  const skipReasons = []
 
   const all = [...entries.values()].filter((entry) => {
     const scope = resolveEffectiveScope(entry.ref.id)
     const repoOk = scope.mode === 'all' || scope.repos.some((r) => r.toLowerCase() === wantRepo)
     if (!repoOk) return false
+    const evCfg = resolveEffectiveEventSettings(entry.ref.id).settings
+    const skipReason = getEventSkipReason(delivery, evCfg)
+    if (skipReason) {
+      skipReasons.push(skipReason)
+      return false
+    }
     return matchesLabelFilter(
       delivery.labels,
       runtime.botLabelFilters[entry.ref.id],
@@ -1504,11 +1682,13 @@ function matchEntriesWithRule(delivery) {
       delivery.action,
     )
   })
-  if (all.length === 0) return []
-  /** @type {Array<{ entry: BotEntry; rule: BotCommandRule | null; rules: BotCommandRule[] }>} */
+  if (all.length === 0) return { matches: [], skipReasons }
+  /** @type {Array<{ entry: BotEntry; rule: BotCommandRule | null; rules: BotCommandRule[]; eventSettings: BotEventSettings }>} */
   const byTrigger = []
   for (const entry of all) {
     const matchedRules = entry.rules.filter((rule) => {
+      if (rule.action && rule.action !== 'none') return false
+      if (Array.isArray(rule.roles) && !rule.roles.includes(effectiveRole)) return false
       if (!matchesTrigger(delivery.summary, delivery.title, rule.command)) return false
       if (Array.isArray(rule.repos) && rule.repos.length > 0) {
         return rule.repos.some((r) => r.toLowerCase() === wantRepo)
@@ -1516,19 +1696,42 @@ function matchEntriesWithRule(delivery) {
       return true
     })
     if (matchedRules.length > 0) {
-      byTrigger.push({ entry, rule: matchedRules[0], rules: matchedRules })
+      byTrigger.push({
+        entry,
+        rule: matchedRules[0],
+        rules: matchedRules,
+        eventSettings: resolveEffectiveEventSettings(entry.ref.id).settings,
+      })
     }
   }
-  if (byTrigger.length > 0) return byTrigger
+  if (byTrigger.length > 0) return { matches: byTrigger, skipReasons }
   const permissive = all.filter((entry) => !resolveEffectiveRequireTrigger(entry.ref.id).requireTrigger)
-  if (permissive.length === 0) return []
+  if (permissive.length === 0) return { matches: [], skipReasons }
   if (delivery.mentionHandle) {
     const byHandle = permissive.filter(
       (entry) => entry.ref.botHandle.toLowerCase() === delivery.mentionHandle?.toLowerCase(),
     )
-    if (byHandle.length > 0) return byHandle.map((entry) => ({ entry, rule: null, rules: [] }))
+    if (byHandle.length > 0) {
+      return {
+        matches: byHandle.map((entry) => ({
+          entry,
+          rule: null,
+          rules: [],
+          eventSettings: resolveEffectiveEventSettings(entry.ref.id).settings,
+        })),
+        skipReasons,
+      }
+    }
   }
-  return permissive.map((entry) => ({ entry, rule: null, rules: [] }))
+  return {
+    matches: permissive.map((entry) => ({
+      entry,
+      rule: null,
+      rules: [],
+      eventSettings: resolveEffectiveEventSettings(entry.ref.id).settings,
+    })),
+    skipReasons,
+  }
 }
 
 /** @param {DeliveryEnvelope} delivery @param {boolean} isZh @param {BotCommandRule | BotCommandRule[] | null} [matchedRule] */
@@ -1602,11 +1805,13 @@ async function buildBotSummaries() {
   runtime.botTriggers = await readBotTriggersMap()
   runtime.botCommandRules = await readBotCommandRulesMap()
   runtime.botLabelFilters = await readBotLabelFiltersMap()
+  runtime.botEventSettings = await readBotEventSettingsMap()
   runtime.botRequireTrigger = await readBotRequireTriggerMap()
   return [...entries.values()].map((entry) => {
     const scope = resolveEffectiveScope(entry.ref.id)
     const trig = resolveEffectiveCommandRules(entry.ref.id, entry.channelTrigger, entry.ref.botHandle)
     const reqTrig = resolveEffectiveRequireTrigger(entry.ref.id)
+    const evCfg = resolveEffectiveEventSettings(entry.ref.id)
     entry.rules = trig.rules
     entry.trigger = trig.trigger
     return {
@@ -1617,6 +1822,8 @@ async function buildBotSummaries() {
       trigger: trig.trigger,
       rules: trig.rules,
       labelFilter: runtime.botLabelFilters[entry.ref.id] || { labels: [], mode: 'or' },
+      eventSettings: evCfg.settings,
+      eventSettingsSource: evCfg.source,
       triggerSource: trig.source,
       defaultTrigger: trig.defaultTrigger,
       requireTrigger: reqTrig.requireTrigger,
@@ -1745,7 +1952,7 @@ async function buildConsoleSnapshot() {
       defaultRequireTrigger: runtime.requireTrigger,
       acceptedReaction: runtime.acceptedReaction,
       doneReaction: runtime.doneReaction,
-      issueOpsConfig: getCurrentIssueOpsConfig(),
+      issueOpsConfig: runtime.hasLegacyIssueOpsConfig ? getCurrentIssueOpsConfig() : null,
       errorMessage: null,
     }
   } catch (err) {
@@ -1967,30 +2174,6 @@ kettu.on('network.ws.message', async ({ id, data }) => {
 
   const delivery = /** @type {DeliveryEnvelope} */ (parsed)
   const target = delivery.number > 0 ? `${delivery.repo}#${delivery.number}` : delivery.repo
-  const ciSkipReason = getCiSkipReason(delivery)
-  if (ciSkipReason) {
-    console.info(`Skipped ${delivery.event}.${delivery.action} ${target} (${ciSkipReason})`)
-    await kettu
-      .call('network.ws.send', {
-        id,
-        data: JSON.stringify({
-          type: 'ack',
-          deliveryId: delivery.deliveryId,
-          status: 'rejected',
-          reason: ciSkipReason,
-        }),
-      })
-      .catch(() => {})
-    return
-  }
-
-  rememberDeliveryMeta(delivery.deliveryId, {
-    installationId: delivery.installationId,
-    repo: delivery.repo,
-    number: delivery.number,
-    commentId: delivery.commentId,
-  })
-
   const isZh = await isAppZh()
   const auth = await readStoredAuth()
   const effectiveRole =
@@ -1999,33 +2182,24 @@ kettu.on('network.ws.message', async ({ id, data }) => {
       : delivery.authorRole
   const effectiveDelivery = effectiveRole === delivery.authorRole ? delivery : { ...delivery, authorRole: effectiveRole }
 
-  // Execute slash write directives per action, checking each action's configured allowed roles.
+  // Execute explicit slash write directives configured on Bot rules (or legacy issue_ops_config).
   const canParseOps =
     delivery.number > 0 &&
     Boolean(delivery.installationId) &&
     !delivery.fromBot &&
     ISSUE_OPS_EVENTS.has(`${String(delivery.event).toLowerCase()}:${String(delivery.action).toLowerCase()}`)
-  const parsedOps = canParseOps
-    ? parseIssueOps(delivery.summary, delivery.authorLogin)
-    : { hasOps: false, ops: null, remainingText: delivery.summary }
+  const opsBindings = canParseOps ? collectIssueOpsBindings(effectiveDelivery) : []
+  const parsedOps = opsBindings.length > 0
+    ? parseIssueOpsFromBindings(delivery.summary, delivery.authorLogin, effectiveRole, opsBindings)
+    : { hasOps: false, deniedKinds: [], ops: null, remainingText: delivery.summary }
   let opsDispatched = false
   if (parsedOps.hasOps && parsedOps.ops) {
-    const allowedOps = {
-      addAssignees: runtime.issueOpsRoles.assign.includes(effectiveRole) ? parsedOps.ops.addAssignees : [],
-      removeAssignees: runtime.issueOpsRoles.unassign.includes(effectiveRole) ? parsedOps.ops.removeAssignees : [],
-      addLabels: runtime.issueOpsRoles.label.includes(effectiveRole) ? parsedOps.ops.addLabels : [],
-      removeLabels: runtime.issueOpsRoles.unlabel.includes(effectiveRole) ? parsedOps.ops.removeLabels : [],
-    }
-    const deniedKinds = /** @type {string[]} */ ([])
-    if (parsedOps.ops.addAssignees.length > 0 && allowedOps.addAssignees.length === 0) deniedKinds.push('assign')
-    if (parsedOps.ops.removeAssignees.length > 0 && allowedOps.removeAssignees.length === 0) deniedKinds.push('unassign')
-    if (parsedOps.ops.addLabels.length > 0 && allowedOps.addLabels.length === 0) deniedKinds.push('label')
-    if (parsedOps.ops.removeLabels.length > 0 && allowedOps.removeLabels.length === 0) deniedKinds.push('unlabel')
-    if (deniedKinds.length > 0) {
+    if (parsedOps.deniedKinds.length > 0) {
       console.info(
-        `Ignored issue_ops [${deniedKinds.join(', ')}] on ${target} from @${delivery.authorLogin} (role=${effectiveRole})`,
+        `Ignored issue_ops [${parsedOps.deniedKinds.join(', ')}] on ${target} from @${delivery.authorLogin} (role=${effectiveRole})`,
       )
     }
+    const allowedOps = parsedOps.ops
     const hasAllowedOps =
       allowedOps.addAssignees.length > 0 ||
       allowedOps.removeAssignees.length > 0 ||
@@ -2059,7 +2233,7 @@ kettu.on('network.ws.message', async ({ id, data }) => {
     }
   }
 
-  // If the comment consisted solely of /assign /unassign /label /unlabel ops, do not wake Bots.
+  // If the comment consisted solely of write directives, do not wake Bots.
   const routingDelivery = parsedOps.hasOps
     ? { ...effectiveDelivery, summary: parsedOps.remainingText }
     : effectiveDelivery
@@ -2078,9 +2252,15 @@ kettu.on('network.ws.message', async ({ id, data }) => {
     return
   }
 
-  const matched = matchEntriesWithRule(routingDelivery)
+  const { matches: matched, skipReasons } = matchEntriesWithRule(routingDelivery)
   if (matched.length === 0) {
     if (opsDispatched) {
+      rememberDeliveryMeta(delivery.deliveryId, {
+        installationId: delivery.installationId,
+        repo: delivery.repo,
+        number: delivery.number,
+        commentId: delivery.commentId,
+      })
       await kettu
         .call('network.ws.send', {
           id,
@@ -2088,6 +2268,22 @@ kettu.on('network.ws.message', async ({ id, data }) => {
             type: 'ack',
             deliveryId: delivery.deliveryId,
             status: 'accepted',
+          }),
+        })
+        .catch(() => {})
+      return
+    }
+    if (skipReasons.length > 0) {
+      const reason = skipReasons[0]
+      console.info(`Skipped ${delivery.event}.${delivery.action} ${target} (${reason})`)
+      await kettu
+        .call('network.ws.send', {
+          id,
+          data: JSON.stringify({
+            type: 'ack',
+            deliveryId: delivery.deliveryId,
+            status: 'rejected',
+            reason,
           }),
         })
         .catch(() => {})
@@ -2108,6 +2304,13 @@ kettu.on('network.ws.message', async ({ id, data }) => {
     return
   }
 
+  rememberDeliveryMeta(delivery.deliveryId, {
+    installationId: delivery.installationId,
+    repo: delivery.repo,
+    number: delivery.number,
+    commentId: delivery.commentId,
+  })
+
   const threadKey = delivery.number > 0 ? `${delivery.repo}#${delivery.number}` : delivery.repo
   const evLower = String(delivery.event ?? '').toLowerCase()
   const shouldApplyDedup = DEDUP_EVENTS.has(evLower) && delivery.number > 0
@@ -2119,7 +2322,7 @@ kettu.on('network.ws.message', async ({ id, data }) => {
   let dedupedCount = 0
   let lastReason = ''
 
-  for (const { entry, rules } of matched) {
+  for (const { entry, rules, eventSettings } of matched) {
     if (!entry.knowsRoles && (delivery.fromBot || effectiveRole !== 'owner')) {
       lastReason = 'Dropped on older Kettu host without role filtering'
       console.warn(`Dropped ${delivery.deliveryId} for @${entry.ref.botHandle}: knowsRoles=false role=${effectiveRole} fromBot=${delivery.fromBot}`)
@@ -2127,14 +2330,15 @@ kettu.on('network.ws.message', async ({ id, data }) => {
     }
     const dedupKey = makeDedupKey(entry.ref.id, threadKey)
     const nowMs = Date.now()
-    if (shouldApplyDedup && isEventDeduped(entry.ref.id, threadKey, nowMs)) {
+    const dedupSeconds = eventSettings.eventDedupSeconds
+    if (shouldApplyDedup && isEventDeduped(entry.ref.id, threadKey, dedupSeconds, nowMs)) {
       dedupedCount++
-      lastReason = `deduped within ${runtime.eventDedupSeconds}s window`
+      lastReason = `deduped within ${dedupSeconds}s window`
       console.info(`Skipped ${delivery.event}.${delivery.action} ${threadKey} -> @${entry.ref.botHandle} (${lastReason})`)
       continue
     }
     const prevDedupTs = eventDedupState.get(dedupKey)
-    if (shouldRecordDedup && !delivery.fromBot && runtime.eventDedupSeconds > 0) {
+    if (shouldRecordDedup && !delivery.fromBot && dedupSeconds > 0) {
       eventDedupState.delete(dedupKey)
       eventDedupState.set(dedupKey, nowMs)
       void persistEventDedupState()
@@ -2170,7 +2374,7 @@ kettu.on('network.ws.message', async ({ id, data }) => {
       if (result.accepted || pendingOwnerApproval) {
         anyAccepted = true
       } else {
-        if (shouldRecordDedup && !delivery.fromBot && runtime.eventDedupSeconds > 0) {
+        if (shouldRecordDedup && !delivery.fromBot && dedupSeconds > 0) {
           if (prevDedupTs !== undefined) eventDedupState.set(dedupKey, prevDedupTs)
           else eventDedupState.delete(dedupKey)
           void persistEventDedupState()
@@ -2178,7 +2382,7 @@ kettu.on('network.ws.message', async ({ id, data }) => {
         if (result.reason) lastReason = result.reason
       }
     } catch (err) {
-      if (shouldRecordDedup && !delivery.fromBot && runtime.eventDedupSeconds > 0) {
+      if (shouldRecordDedup && !delivery.fromBot && dedupSeconds > 0) {
         if (prevDedupTs !== undefined) eventDedupState.set(dedupKey, prevDedupTs)
         else eventDedupState.delete(dedupKey)
         void persistEventDedupState()
@@ -2188,7 +2392,7 @@ kettu.on('network.ws.message', async ({ id, data }) => {
     }
   }
   if (!anyAccepted && dedupedCount > 0 && !lastReason) {
-    lastReason = `deduped within ${runtime.eventDedupSeconds}s window`
+    lastReason = 'deduped within debounce window'
   }
 
   await kettu
@@ -2301,6 +2505,7 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
   runtime.botTriggers = await readBotTriggersMap()
   runtime.botCommandRules = await readBotCommandRulesMap()
   runtime.botLabelFilters = await readBotLabelFiltersMap()
+  runtime.botEventSettings = await readBotEventSettingsMap()
   runtime.botRequireTrigger = await readBotRequireTriggerMap()
   const resolved = resolveEffectiveCommandRules(connection.id, channelTrigger, connection.botHandle)
   const trigger = resolved.trigger
@@ -2505,6 +2710,14 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
     }
   } else if (action === 'saveIssueOpsConfig') {
     await saveIssueOpsConfig(msg.config === null ? null : msg.config)
+  } else if (action === 'saveBotEvents') {
+    const connectionId = typeof msg.connectionId === 'string' ? msg.connectionId.trim() : ''
+    if (connectionId && entries.has(connectionId)) {
+      await saveBotEventSettings(connectionId, msg.settings === null ? null : msg.settings)
+      if (runtime.connected && runtime.socketId) {
+        await sendHello().catch((err) => console.warn(`hello refresh after bot events change failed: ${errorMessage(err)}`))
+      }
+    }
   } else if (action === 'saveBotLabels') {
     const connectionId = typeof msg.connectionId === 'string' ? msg.connectionId.trim() : ''
     if (connectionId && entries.has(connectionId)) {

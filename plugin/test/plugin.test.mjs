@@ -29,29 +29,19 @@ test('manifest cleanly separates plugin install from console (Plan A)', () => {
   assert.equal(connFields[0].key, 'trigger')
   assert.equal(connFields.length, 1, 'modal should only contain default command field')
   assert.equal(ext.botChannels[0].howToAsk, '/{{handle}} <task>')
-  const eventsSetting = ext.settings.find((s) => s.key === 'events')
-  assert.equal(eventsSetting.type, 'multiselect')
-  assert.equal(eventsSetting.options.length, 7)
-  const ciActionsSetting = ext.settings.find((s) => s.key === 'ciActions')
-  assert.equal(ciActionsSetting.type, 'multiselect')
-  assert.deepEqual(ciActionsSetting.default, ['completed'])
-  const ciFailuresSetting = ext.settings.find((s) => s.key === 'ciFailuresOnly')
-  assert.equal(ciFailuresSetting.type, 'boolean')
-  assert.equal(ciFailuresSetting.default, false)
-  const issueActionsSetting = ext.settings.find((s) => s.key === 'issueActions')
-  assert.equal(issueActionsSetting.type, 'multiselect')
-  assert.deepEqual(issueActionsSetting.default, ['opened', 'reopened', 'labeled'])
-  const prActionsSetting = ext.settings.find((s) => s.key === 'prActions')
-  assert.equal(prActionsSetting.type, 'multiselect')
-  assert.deepEqual(prActionsSetting.default, ['opened', 'reopened', 'ready_for_review', 'synchronize', 'closed'])
-  const dedupSetting = ext.settings.find((s) => s.key === 'eventDedupSeconds')
-  assert.equal(dedupSetting.type, 'number')
-  assert.equal(dedupSetting.default, 30)
-  for (const movedKey of ['issueOpsAllowedRoles', 'assignCommands', 'unassignCommands', 'labelCommands', 'unlabelCommands']) {
-    assert.equal(ext.settings.some((s) => s.key === movedKey), false, `${movedKey} should live in sidebar console UI, not Settings`)
-  }
-  assert.equal(ext.settings.some((s) => s.key === 'requireTrigger'), false, 'requireTrigger moved out of plugin Settings into sidebar console')
+  assert.deepEqual(ext.settings, [], 'all settings moved out of plugin Settings into per-Bot sidebar console')
   assert.doesNotMatch(connFields[0].description['zh-CN'], /\{\{handle\}\}/, 'modal description must not leak literal {{handle}}')
+
+  const uiHtml = fs.readFileSync(path.join(PLUGIN_DIR, 'sh.kettu', 'ui', 'index.html'), 'utf8')
+  assert.doesNotMatch(uiHtml, /id="global-req-trigger"/, 'top global requireTrigger checkbox must be removed')
+  assert.doesNotMatch(uiHtml, /快捷写指令与角色权限/, 'standalone bottom issue-ops card must be removed in favor of quick-insert buttons')
+  assert.match(uiHtml, /data-rule-preset="recommended"/, 'quick-insert preset button should live inside the Bot command box')
+  assert.match(uiHtml, /btn-toggle-events/, 'collapsible per-Bot events & debounce box should exist inside the Bot card')
+  const saveBlockMatch = uiHtml.match(/if \(btnSaveTrig\) \{[\s\S]*?\n\s{8}\}/)
+  assert.ok(saveBlockMatch, 'btnSaveTrig handler must exist')
+  const readIdx = saveBlockMatch[0].indexOf('const nextReqTrigger = Boolean(reqTriggerDraft)')
+  const resetIdx = saveBlockMatch[0].indexOf('reqTriggerDraft = null')
+  assert.ok(readIdx >= 0 && resetIdx > readIdx, 'btnSaveTrig must capture reqTriggerDraft BEFORE resetting it to null')
 })
 
 test('signed-out console detects OAuth readiness, cancelLogin, and open-console action', async () => {
@@ -935,9 +925,25 @@ test('CI filter defaults to completed only and supports custom actions and failu
     'CI action filter should not log warn for intentionally filtered progress events',
   )
 
-  // Live toggle: ciFailuresOnly = true
-  plugin.setSetting('ciFailuresOnly', true)
-  await plugin.emit('settings.changed', { key: 'ciFailuresOnly' })
+  // Live per-Bot toggle: ciFailuresOnly = true via saveBotEvents
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotEvents',
+      connectionId: 'conn-bug',
+      settings: {
+        events: ['issues', 'issue_comment', 'pull_request', 'pull_request_review', 'pull_request_review_comment', 'check_run', 'workflow_run'],
+        ciActions: ['completed'],
+        ciFailuresOnly: true,
+        issueActions: ['opened', 'reopened', 'labeled'],
+        prActions: ['opened', 'reopened', 'ready_for_review', 'synchronize', 'closed'],
+        eventDedupSeconds: 30,
+      },
+    },
+  })
   for (const [deliveryId, event, action, state] of [
     ['ci-6', 'workflow_run', 'completed', 'success'],
     ['ci-7', 'workflow_run', 'completed', 'skipped'],
@@ -956,8 +962,20 @@ test('CI filter defaults to completed only and supports custom actions and failu
   )
 
   // Custom actions: ['requested', 'completed'] with failuresOnly = true still drops requested
-  plugin.setSetting('ciActions', ['requested', 'completed'])
-  await plugin.emit('settings.changed', { key: 'ciActions' })
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotEvents',
+      connectionId: 'conn-bug',
+      settings: {
+        ciActions: ['requested', 'completed'],
+        ciFailuresOnly: true,
+      },
+    },
+  })
   await plugin.emit('network.ws.message', {
     id: socketId,
     data: JSON.stringify({ ...base, deliveryId: 'ci-10', event: 'workflow_run', action: 'requested', state: 'queued' }),
@@ -965,8 +983,20 @@ test('CI filter defaults to completed only and supports custom actions and failu
   assert.equal(plugin.inbounds.length, 4, 'requested has no failure conclusion so stays dropped in failures-only mode')
 
   // Turn failuresOnly off: custom requested now passes, in_progress remains dropped
-  plugin.setSetting('ciFailuresOnly', false)
-  await plugin.emit('settings.changed', { key: 'ciFailuresOnly' })
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotEvents',
+      connectionId: 'conn-bug',
+      settings: {
+        ciActions: ['requested', 'completed'],
+        ciFailuresOnly: false,
+      },
+    },
+  })
   await plugin.emit('network.ws.message', {
     id: socketId,
     data: JSON.stringify({ ...base, deliveryId: 'ci-11', event: 'workflow_run', action: 'requested', state: 'queued' }),
@@ -1316,9 +1346,18 @@ test('event action filters, addedLabel precision, and persisted dedup prevent du
   })
   assert.deepEqual(reloaded.inbounds.map((m) => m.deliveryId), ['l-target'])
 
-  // Setting eventDedupSeconds = 0 disables debounce live
-  reloaded.setSetting('eventDedupSeconds', 0)
-  await reloaded.emit('settings.changed', { key: 'eventDedupSeconds' })
+  // Per-Bot eventDedupSeconds = 0 disables debounce live
+  await reloaded.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotEvents',
+      connectionId: 'conn-bug',
+      settings: { eventDedupSeconds: 0 },
+    },
+  })
   await reloaded.emit('network.ws.message', {
     id: socketId2,
     data: JSON.stringify({ ...base, number: 200, deliveryId: 'l-target-2', event: 'issues', action: 'labeled', labels: ['bug'], addedLabel: 'bug' }),
@@ -1328,20 +1367,11 @@ test('event action filters, addedLabel precision, and persisted dedup prevent du
   await reloaded.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
 })
 
-test('multi-directive comment executes assign/unassign/label/unlabel for maintainers and merges multiple Bot rules', async () => {
+test('per-Bot event settings, requireTrigger save, and unified quick-insert write rules work independently and persist across reload', async () => {
   let socketId = ''
   const sentFrames = []
   const plugin = loadPlugin(PLUGIN_DIR, {
-    storage: {
-      ...AUTH_STORAGE,
-      bot_command_rules: {
-        'conn-bug': [
-          { command: '/bug', prompt: 'Check logs', repos: null },
-          { command: '/xa', prompt: 'Write PRD note', repos: null },
-        ],
-      },
-      bot_require_trigger: { 'conn-bug': true, 'conn-plugin': true },
-    },
+    storage: AUTH_STORAGE,
     credentials: { 'conn-bug': { trigger: '/bug' }, 'conn-plugin': { trigger: '/plugin' } },
     botsList: () => ({
       bots: [
@@ -1370,6 +1400,93 @@ test('multi-directive comment executes assign/unassign/label/unlabel for maintai
   await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_PLUGIN })
   await plugin.emit('network.ws.open', { id: socketId })
 
+  // 0) Without explicit write-action rules (and no legacy issue_ops_config), `/label` is NOT built-in intercepted!
+  sentFrames.length = 0
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({
+      type: 'delivery',
+      deliveryId: 'no-builtin-op',
+      event: 'issue_comment',
+      action: 'created',
+      installationId: 199869985,
+      repo: 'sealos-apps/manta',
+      number: 130,
+      title: 'No built-in ops',
+      state: 'open',
+      labels: [],
+      commentId: 499,
+      authorId: '4150905',
+      authorLogin: 'cuisongliu',
+      authorRole: 'owner',
+      fromBot: false,
+      mentionHandle: null,
+      summary: '/label bug check this',
+      url: 'https://github.com/sealos-apps/manta/issues/130#issuecomment-499',
+      createdAt: '2027-01-01T00:00:00Z',
+    }),
+  })
+  assert.equal(sentFrames.some((f) => f.type === 'issue_ops'), false, 'write directives must NOT intercept when not configured on any Bot')
+
+  // 1) Save requireTrigger: true + unified rules (including write-action rules with per-command roles) via UI message
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotTrigger',
+      connectionId: 'conn-bug',
+      requireTrigger: true,
+      rules: [
+        { command: '/bug', prompt: 'Check logs', repos: null },
+        { command: '/xa', prompt: 'Write PRD note', repos: null },
+        { command: '/assign, /cc, /owner, /指派', prompt: '', repos: null, action: 'assign', roles: ['owner', 'maintainer'] },
+        { command: '/unassign, /uncc, /取消指派', prompt: '', repos: null, action: 'unassign', roles: ['owner', 'maintainer'] },
+        { command: '/label, /tag, /kind, /标签', prompt: '', repos: null, action: 'label', roles: ['owner', 'maintainer', 'other'] },
+        { command: '/unlabel, /remove-label, /去标签', prompt: '', repos: null, action: 'unlabel', roles: ['owner'] },
+      ],
+    },
+  })
+  assert.equal(plugin.storage.get('bot_require_trigger')?.['conn-bug'], true, 'requireTrigger: true must persist in bot_require_trigger')
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotTrigger',
+      connectionId: 'conn-plugin',
+      requireTrigger: true,
+      rules: [{ command: '/plugin', prompt: '', repos: null }],
+    },
+  })
+
+  // 2) Configure DIFFERENT per-Bot event settings for conn-bug vs conn-plugin
+  sentFrames.length = 0
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotEvents',
+      connectionId: 'conn-bug',
+      settings: {
+        events: ['issues', 'issue_comment'],
+        ciActions: ['completed'],
+        ciFailuresOnly: true,
+        issueActions: ['opened'],
+        prActions: ['closed'],
+        eventDedupSeconds: 30,
+      },
+    },
+  })
+  const hello = sentFrames.find((f) => f.type === 'hello')
+  assert.ok(hello, 'saveBotEvents should push updated hello to relay')
+  assert.deepEqual(hello.bots.find((b) => b.handle === 'bug').events, ['issues', 'issue_comment'])
+  assert.equal(hello.bots.find((b) => b.handle === 'plugin').events.includes('workflow_run'), true)
+
   const base = {
     type: 'delivery',
     event: 'issue_comment',
@@ -1390,7 +1507,7 @@ test('multi-directive comment executes assign/unassign/label/unlabel for maintai
     createdAt: '2027-01-01T00:00:00Z',
   }
 
-  // 1) Mixed single-line ops + 2 rules on same Bot + 1 rule on another Bot + ignored code block
+  // 3) Mixed single-line ops + 2 rules on same Bot + 1 rule on another Bot + ignored code block
   sentFrames.length = 0
   await plugin.emit('network.ws.message', {
     id: socketId,
@@ -1407,7 +1524,6 @@ test('multi-directive comment executes assign/unassign/label/unlabel for maintai
   assert.deepEqual(opsFrame.ops.addAssignees, ['alice', 'bob'])
   assert.deepEqual(opsFrame.ops.removeAssignees, ['carol'])
 
-  // Both Bots triggered, AND conn-bug received BOTH prompts merged!
   const bugMsg = plugin.inbounds.find((m) => m.connection === 'conn-bug' && m.deliveryId === 'op-1')
   const pluginMsg = plugin.inbounds.find((m) => m.connection === 'conn-plugin' && m.deliveryId === 'op-1')
   assert.ok(bugMsg && pluginMsg, 'both Bots should fire from one comment')
@@ -1434,7 +1550,7 @@ test('multi-directive comment executes assign/unassign/label/unlabel for maintai
   assert.match(receiptFrame.body, /@alice/)
   assert.match(receiptFrame.body, /bug, p1, needs triage/)
 
-  // 2) Ops-only comment executes ops and wakes ZERO Bots
+  // 4) Ops-only comment executes ops and wakes ZERO Bots
   const prevInbounds = plugin.inbounds.length
   sentFrames.length = 0
   await plugin.emit('network.ws.message', {
@@ -1444,22 +1560,7 @@ test('multi-directive comment executes assign/unassign/label/unlabel for maintai
   assert.ok(sentFrames.some((f) => f.type === 'issue_ops' && f.deliveryId === 'op-only'))
   assert.equal(plugin.inbounds.length, prevInbounds, 'ops-only comment must not wake Bots')
 
-  // 3) Stranger (`other`) cannot execute write ops
-  sentFrames.length = 0
-  await plugin.emit('network.ws.message', {
-    id: socketId,
-    data: JSON.stringify({
-      ...base,
-      deliveryId: 'op-stranger',
-      authorId: '99999',
-      authorLogin: 'stranger',
-      authorRole: 'other',
-      summary: '/label p0 /assign @evil',
-    }),
-  })
-  assert.equal(sentFrames.some((f) => f.type === 'issue_ops'), false, 'non-maintainer must never execute write ops')
-
-  // 4) Rich default preset supports /cc, /kind, /remove-label, Chinese commands & /assign me
+  // 5) Alias + /assign me shorthand works from the Bot rule
   sentFrames.length = 0
   await plugin.emit('network.ws.message', {
     id: socketId,
@@ -1470,32 +1571,15 @@ test('multi-directive comment executes assign/unassign/label/unlabel for maintai
     }),
   })
   const presetOps = sentFrames.find((f) => f.type === 'issue_ops' && f.deliveryId === 'op-preset')
-  assert.ok(presetOps, 'default rich GitHub preset aliases should work out of the box')
+  assert.ok(presetOps)
   assert.deepEqual(presetOps.ops.addAssignees, ['cuisongliu'])
   assert.deepEqual(presetOps.ops.addLabels, ['bug'])
   assert.deepEqual(presetOps.ops.removeLabels, ['stale'])
 
-  // 5) Console saveIssueOpsConfig persists per-command roles & aliases across reload
-  await plugin.emit('ui.message', {
-    view: 'status',
-    frame: 'f1',
-    params: {},
-    locale: 'zh-CN',
-    message: {
-      type: 'saveIssueOpsConfig',
-      config: {
-        assign: { commands: ['/assign', '/fp', '/指派'], roles: ['owner', 'maintainer'] },
-        unassign: { commands: ['/unassign'], roles: ['owner', 'maintainer'] },
-        label: { commands: ['/label', '/标签'], roles: ['owner', 'maintainer', 'other'] },
-        unlabel: { commands: ['/unlabel', '/去标签'], roles: ['owner'] },
-      },
-    },
-  })
-  assert.ok(plugin.storage.get('issue_ops_config'), 'issue_ops_config must be persisted in storage')
-
+  // 6) Simulated reload (no botChannel.start): bot_event_settings + bot_require_trigger + per-rule roles all survive!
   let socketIdReload = ''
   const reloadFrames = []
-  const reloadedOps = loadPlugin(PLUGIN_DIR, {
+  const reloaded = loadPlugin(PLUGIN_DIR, {
     storage: Object.fromEntries(plugin.storage.entries()),
     credentials: { 'conn-bug': { trigger: '/bug' }, 'conn-plugin': { trigger: '/plugin' } },
     botsList: () => ({
@@ -1520,13 +1604,17 @@ test('multi-directive comment executes assign/unassign/label/unlabel for maintai
     },
     wsSend: (frame) => reloadFrames.push(JSON.parse(frame.data)),
   })
-  await reloadedOps.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'load' } })
-  const snapAfter = reloadedOps.posted.at(-1).message.snapshot
-  assert.deepEqual(snapAfter.issueOpsConfig.label.roles, ['owner', 'maintainer', 'other'])
-  await reloadedOps.emit('network.ws.open', { id: socketIdReload })
+  await reloaded.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'load' } })
+  const snapAfter = reloaded.posted.at(-1).message.snapshot
+  const bugAfter = snapAfter.bots.find((b) => b.connectionId === 'conn-bug')
+  assert.equal(bugAfter.requireTrigger, true, 'requireTrigger: true must survive reload')
+  assert.deepEqual(bugAfter.eventSettings.events, ['issues', 'issue_comment'], 'per-Bot event settings must survive reload')
+  assert.equal(bugAfter.eventSettings.ciFailuresOnly, true)
+  assert.equal(bugAfter.eventSettingsSource, 'console')
+  await reloaded.emit('network.ws.open', { id: socketIdReload })
 
   // Contributor (`other`) may ONLY run /标签, NOT /指派 or /去标签
-  await reloadedOps.emit('network.ws.message', {
+  await reloaded.emit('network.ws.message', {
     id: socketIdReload,
     data: JSON.stringify({
       ...base,

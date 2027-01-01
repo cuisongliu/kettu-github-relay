@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **修复「只在写了指令时触发」无法保存 Bug**：`btnSaveTrig` 在读取 `reqTriggerDraft` 前误将其清空为 `null`，导致始终保存为 `false`；现已改为先捕获 `nextReqTrigger` 再清空草稿并补齐回归单测。
+- **全部事件与防抖设置下沉至每个 Bot（插件设置页彻底清空）**：移除 `plugin.json` 中最后 6 项全局设置（`events` / `ciActions` / `ciFailuresOnly` / `issueActions` / `prActions` / `eventDedupSeconds`），在每个 Bot 卡片内新增折叠式 **「事件与防抖」** 面板，独立持久化至 `storage`（`bot_event_settings`，跨重载自动恢复）并按 Bot 通过 `hello.bots[i].events` 实时同步中转服务。
+- **写指令改为一键写入上方 Bot 指令列表（取消内置与独立卡片）**：移除底部独立的「快捷写指令与角色权限」卡片，改为在每个 Bot 的「指令」框内提供一键写入模板（`GitHub 常用全套` / `精简英文` / `仅中文快捷`），直接作为可编辑规则插入当前 Bot 列表；每条规则支持动作类型（`普通触发` / `指派` / `取消指派` / `加标签` / `去标签`）、限定仓库与独立角色勾选（`owner` / `maintainer` / `other`），未配置时不再内置拦截评论。
+- **移除顶部「默认只在写了指令时触发」全局勾选框**：状态栏底部仅保留接单/完成表情下拉，减少心智负担。
+
 - **快捷写指令与每指令独立角色迁入侧栏控制台（含一键预设）**：
   - 移除插件「设置」页中的 5 个裸输入框（`issueOpsAllowedRoles` / `*Commands`），统一迁入左侧栏 **「GitHub」控制台 › 快捷写指令与角色权限** 卡片，持久化至 `storage`（`issue_ops_config`，兼容旧配置自动迁移）。
   - 提供 **一键配置预设**（`GitHub 常用全套` / `精简英文` / `仅中文快捷`），默认内置丰富 GitHub 常用指令（`/assign`、`/cc`、`/owner`、`/unassign`、`/uncc`、`/label`、`/tag`、`/kind`、`/priority`、`/area`、`/unlabel`、`/remove-label` 及中文快捷指令），并支持 `/assign me` 自动指派自己。
