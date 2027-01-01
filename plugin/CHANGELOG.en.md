@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Fixed "Commands only" checkbox failing to save**: `btnSaveTrig` reset `reqTriggerDraft = null` before reading it, forcing `requireTrigger: false` on every save. Now captures `nextReqTrigger` first, with a regression test.
+- **Moved all 6 event & debounce settings per Bot (plugin Settings is now empty)**: removed `events`, `ciActions`, `ciFailuresOnly`, `issueActions`, `prActions`, and `eventDedupSeconds` from `plugin.json` and added a collapsible **Events & debounce** panel inside each Bot card, persisted in `storage` (`bot_event_settings`, restored across reloads) and synced live per Bot via `hello.bots[i].events`.
+- **Unified write commands as quick-insert templates (removed standalone card & built-in interception)**: removed the separate bottom slash-commands card; added one-click preset buttons (**Full GitHub set** / **Compact EN** / **Chinese only**) directly inside each Bot's command list. Every rule supports action binding (`Trigger` / `Assign` / `Unassign` / `Label` / `Unlabel`), per-rule repo scope, and independent allowed roles (`owner` / `maintainer` / `other`). No hidden built-in interception when unconfigured.
+- **Removed top global "Default: commands only" checkbox**: keeps the top bar focused on accept/done reactions.
+
 - **Sidebar console UI for slash commands with one-click presets & per-command roles**:
   - Moved the 5 raw Settings fields (`issueOpsAllowedRoles` / `*Commands`) into the sidebar **GitHub** console card (**Slash commands & role permissions**), persisted in `storage` (`issue_ops_config`, auto-migrating legacy flat configs).
   - Added 3 one-click presets (**Full GitHub preset** / **Compact EN** / **Chinese only**), rich defaults (`/assign`, `/cc`, `/owner`, `/unassign`, `/uncc`, `/label`, `/tag`, `/kind`, `/priority`, `/area`, `/unlabel`, `/remove-label`, plus Chinese aliases), and `/assign me` shorthand.

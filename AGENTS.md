@@ -21,11 +21,11 @@
 - **已持久化 `storage` 键清单**：
   - `oauth_session`：GitHub OAuth 登录态（`kgr_*` Token 与用户 ID）。
   - `known_connections`：已启用 Bot 连接元数据（用于升级/重载后无感恢复）。
-  - `bot_repos` / `bot_triggers` / `bot_command_rules` / `bot_label_filters` / `bot_require_trigger`：按 Bot 维度的仓库、多指令与提示词、多标签筛选（或/且）及触发策略。
-  - `default_require_trigger` / `accepted_reaction` / `done_reaction`：控制台全局默认开关与接单/完成表情。
+  - `bot_repos` / `bot_triggers` / `bot_command_rules` / `bot_label_filters` / `bot_event_settings` / `bot_require_trigger`：按 Bot 维度的仓库、多指令（含动作类型 `assign`/`unassign`/`label`/`unlabel` 与每指令独立角色）、提示词、多标签筛选（或/且）、事件与防抖设置（`events`/`ciActions`/`ciFailuresOnly`/`issueActions`/`prActions`/`eventDedupSeconds`）及触发策略。
+  - `accepted_reaction` / `done_reaction`：控制台全局接单/完成表情。
   - `delivery_meta`：最近路由的投递元数据（上限 200 条，供跨重载完成在途回复；被主动过滤的事件不落盘）。
   - `event_dedup_state`：同单据短窗防抖时间戳（上限 200 条，过期自动淘汰；跨重载防止重复触发）。
-  - `issue_ops_config`：侧栏控制台的快捷写指令别名与每指令独立允许角色（`assign` / `unassign` / `label` / `unlabel`）。
+  - `issue_ops_config`：旧版快捷写指令兼容键（仅在无显式 Bot 写动作规则且该键已落盘时作为回退读取）。
 - **新增状态 3 件套**：
   1. 明确 `storage` 键名、数据结构、条数上限与失效清理策略；
   2. 接入 `ensureRestored()`（或在对应事件入口按需懒加载），确保不重启 Bot 开关也能无感恢复；
@@ -40,8 +40,8 @@
   - `botChannels[0].title` 保持 `GitHub 实时助手` / `GitHub Live Bot`（避免与 Kettu 官方内置 GitHub 渠道撞名）；
   - `slots[0].title`（左侧栏入口）保持简短 `GitHub`；
   - `identity.label` 保持 `@<login>`（0 仓暂停时追加 `· 已暂停` / `paused`），仓库计数放在 `detail`（如 `43 仓`）。
-- **CI 过滤与日志**：
-  - `ciActions` 默认 `["completed"]`，`ciFailuresOnly` 默认 `false`，均监听 `settings.changed` 实时生效；
+- **事件过滤与日志**：
+  - `events`、`ciActions`（默认 `["completed"]`）、`ciFailuresOnly`（默认 `false`）、`issueActions`、`prActions`、`eventDedupSeconds`（默认 `30`）均按 Bot 维度独立配置并持久化于 `bot_event_settings`，修改后实时生效并通过 `hello.bots[i].events` 同步中转服务；
   - 被主动过滤的 `check_run` / `workflow_run` 打 `info: Skipped <event>.<action> <target> (<reason>)`（无 PR/Issue 编号时不拼 `#0`），禁止打误导性的 `warn`。
 - **表情回复**：`doneReaction` 仅在 `!status || status === 'done'` 时触发，并通过 `replaceReaction` 仅替换本 App 自己贴的接单表情（绝不删人类或其他 Bot 的表情）。
 - **安全红线**：仓库内严禁写入任何 Token、Client Secret、Webhook Secret 或私钥；GitHub 用户内容必须包裹在 `<github-untrusted-content>` 内，专属提示词置于其外。
