@@ -24,7 +24,7 @@ test('manifest cleanly separates plugin install from console (Plan A)', () => {
   const connFields = ext.botChannels[0].connection.fields
   assert.equal(connFields.some((f) => f.type === 'url' || f.type === 'secret' || f.key === 'repos'), false, 'zero URL/Token/manual repo fields in connection modal')
   assert.equal(connFields[0].key, 'trigger')
-  assert.equal(connFields[1].key, 'note')
+  assert.equal(connFields.length, 1, 'modal should only contain default command field')
   assert.equal(ext.botChannels[0].howToAsk, '/{{handle}} <task>')
   const eventsSetting = ext.settings.find((s) => s.key === 'events')
   assert.equal(eventsSetting.type, 'multiselect')
@@ -77,7 +77,7 @@ test('per-Bot connection mode reuses shared OAuth login without URL/Token fields
   assert.equal(r1.ok, true)
   assert.equal(r2.ok, true)
   assert.notEqual(r1.identity.id, r2.identity.id)
-  assert.equal(r1.identity.label, '3')
+  assert.match(r1.identity.label, /^3( 仓| repos)$/)
 })
 
 test('different Bots select cross-org repositories independently over one shared WS', async () => {
@@ -199,7 +199,7 @@ test('different Bots select cross-org repositories independently over one shared
   // Verify compact channelStatus labels prevent host row overlap
   const latestPluginStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-plugin' && s.state === 'connected')
   const latestBugStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-bug' && s.state === 'connected')
-  assert.equal(latestPluginStatus.identity.label, '2')
+  assert.match(latestPluginStatus.identity.label, /^2( 仓| repos)$/)
   assert.match(latestBugStatus.identity.label, /^(已暂停|paused)$/)
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
@@ -278,8 +278,8 @@ test('custom per-Bot trigger command routes accurately and respects requireTrigg
   // Verify compact channelStatus labels remain short
   const latestPluginStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-plugin' && s.state === 'connected')
   const latestBugStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-bug' && s.state === 'connected')
-  assert.equal(latestPluginStatus.identity.label, '1')
-  assert.equal(latestBugStatus.identity.label, '1')
+  assert.match(latestPluginStatus.identity.label, /^1( 仓| repos)$/)
+  assert.match(latestBugStatus.identity.label, /^1( 仓| repos)$/)
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
@@ -352,7 +352,7 @@ test('sidebar saveBotTrigger overrides modal command and supports mixed per-Bot 
   assert.equal(bugBot.requireTrigger, true)
 
   const latestPluginStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-plugin' && s.state === 'connected')
-  assert.equal(latestPluginStatus.identity.label, '1')
+  assert.match(latestPluginStatus.identity.label, /^1( 仓| repos)$/)
 
   const base = {
     type: 'delivery',
@@ -426,6 +426,44 @@ test('sidebar saveBotTrigger overrides modal command and supports mixed per-Bot 
   assert.equal(plugin.inbounds[5].connection, 'conn-plugin')
   assert.doesNotMatch(plugin.inbounds[5].text, /指令提示词/)
 
+  // Per-rule repo restriction: `/onlymanta` hits conn-bug on sealos-apps/manta, NOT on sealos-apps/other
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotTrigger',
+      connectionId: 'conn-bug',
+      rules: [{ command: '/onlymanta', prompt: '仅处理 manta 仓', repos: ['sealos-apps/manta'] }],
+      requireTrigger: true,
+    },
+  })
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotTrigger',
+      connectionId: 'conn-plugin',
+      rules: [{ command: '/xa', prompt: '需求分析', repos: null }],
+      requireTrigger: true,
+    },
+  })
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'd-manta-miss', repo: 'sealos-apps/other', summary: '/onlymanta wrong repo' }),
+  })
+  assert.equal(plugin.inbounds.length, 6)
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'd-manta-hit', repo: 'sealos-apps/manta', summary: '/onlymanta right repo' }),
+  })
+  assert.equal(plugin.inbounds.length, 7)
+  assert.equal(plugin.inbounds[6].connection, 'conn-bug')
+  assert.match(plugin.inbounds[6].text, /仅处理 manta 仓/)
+
   // Reset conn-plugin overrides back to modal + global default
   await plugin.emit('ui.message', {
     view: 'status',
@@ -452,6 +490,68 @@ test('sidebar saveBotTrigger overrides modal command and supports mixed per-Bot 
   const afterGlobalSnap = plugin.posted.at(-1).message.snapshot
   assert.equal(afterGlobalSnap.defaultRequireTrigger, false)
   assert.equal(afterGlobalSnap.bots.find((b) => b.connectionId === 'conn-plugin').requireTrigger, false)
+
+  // Configure custom accepted/done reactions and verify ack-only stub is suppressed
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: { type: 'saveGlobalDefaults', acceptedReaction: 'rocket', doneReaction: '+1' },
+  })
+  const reactSnap = plugin.posted.at(-1).message.snapshot
+  assert.equal(reactSnap.acceptedReaction, 'rocket')
+  assert.equal(reactSnap.doneReaction, '+1')
+
+  const beforeWsCount = plugin.wsSent.length
+  await plugin.emit('botChannel.reply', {
+    channel: 'github',
+    connection: 'conn-bug',
+    botId: 'bot-bug',
+    botName: '你来找Bug',
+    botHandle: 'bug',
+    chatId: 'sealos-apps/manta',
+    threadId: 'sealos-apps/manta#30',
+    messageId: 'issue:30',
+    deliveryId: 'd-manta-hit',
+    replyMode: 'summary',
+    payload: { status: 'accepted', body: '' },
+  })
+  assert.equal(JSON.parse(plugin.wsSent.at(-1).data).reaction, 'rocket')
+
+  await plugin.emit('botChannel.reply', {
+    channel: 'github',
+    connection: 'conn-bug',
+    botId: 'bot-bug',
+    botName: '你来找Bug',
+    botHandle: 'bug',
+    chatId: 'sealos-apps/manta',
+    threadId: 'sealos-apps/manta#30',
+    messageId: 'issue:30',
+    deliveryId: 'd-manta-hit',
+    replyMode: 'summary',
+    payload: { status: 'done', body: '收到' },
+  })
+  assert.equal(plugin.wsSent.length - beforeWsCount, 2)
+  assert.equal(JSON.parse(plugin.wsSent.at(-1).data).reaction, '+1')
+  assert.equal(JSON.parse(plugin.wsSent.at(-1).data).body, undefined)
+
+  await plugin.emit('botChannel.reply', {
+    channel: 'github',
+    connection: 'conn-bug',
+    botId: 'bot-bug',
+    botName: '你来找Bug',
+    botHandle: 'bug',
+    chatId: 'sealos-apps/manta',
+    threadId: 'sealos-apps/manta#30',
+    messageId: 'issue:30',
+    deliveryId: 'd-manta-hit',
+    replyMode: 'summary',
+    payload: { status: 'done', body: 'Root cause found: missing null check.' },
+  })
+  assert.equal(plugin.wsSent.length - beforeWsCount, 4)
+  assert.equal(JSON.parse(plugin.wsSent.at(-2).data).reaction, '+1')
+  assert.match(JSON.parse(plugin.wsSent.at(-1).data).body, /Root cause found/)
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })

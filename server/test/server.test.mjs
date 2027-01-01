@@ -12,7 +12,7 @@ import {
   verifyGitHubSignature,
   verifySetupAuth,
 } from '../src/crypto.mjs'
-import { renderManifestCallbackHtml, renderManifestSetupHtml } from '../src/github.mjs'
+import { ALLOWED_REACTIONS, renderManifestCallbackHtml, renderManifestSetupHtml } from '../src/github.mjs'
 import { createRelayServer, resolvePrivateKeyPem } from '../src/index.mjs'
 import { RelayStore } from '../src/store.mjs'
 import {
@@ -478,4 +478,12 @@ test('resolvePrivateKeyPem supports file mount, base64 env, raw env, and reports
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+test('ALLOWED_REACTIONS permits standard GitHub reactions and rejects invalid names', () => {
+  for (const name of ['eyes', '+1', '-1', 'rocket', 'hooray', 'heart', 'laugh', 'confused']) {
+    assert.equal(ALLOWED_REACTIONS.has(name), true)
+  }
+  assert.equal(ALLOWED_REACTIONS.has('bogus'), false)
+  assert.equal(ALLOWED_REACTIONS.has(''), false)
 })

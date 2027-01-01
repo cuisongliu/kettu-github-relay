@@ -66,6 +66,17 @@
       font-size: 12px;
     }
     .global-bar .sub-note { color: var(--text-secondary, #52525b); font-size: 11px; }
+    .reaction-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .reaction-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-primary, #18181b); }
+    .reaction-field select {
+      border: 1px solid var(--border-default, #d4d4d8);
+      border-radius: 7px;
+      background: var(--bg-surface, #fff);
+      color: var(--text-primary, #18181b);
+      padding: 4px 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
     .alert {
       border: 1px solid var(--danger, #dc2626);
       background: color-mix(in srgb, var(--danger, #dc2626) 8%, transparent);
@@ -147,11 +158,14 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 11px;
     }
+    .repo-item:hover:not(.readonly) { border-color: var(--text-secondary, #a1a1aa); }
     .repo-item.readonly { cursor: default; opacity: 0.85; }
     .repo-item input { margin: 0; accent-color: var(--text-primary, #18181b); }
     .saved-note { color: var(--success, #16a34a); font-size: 12px; }
-    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; overflow-x: auto; display: block; }
-    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border-default, #e4e4e7); white-space: nowrap; }
+    .table-wrap { width: 100%; overflow-x: auto; margin-top: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border-default, #e4e4e7); white-space: nowrap; }
+    tbody tr:last-child td { border-bottom: none; }
     th { color: var(--text-secondary, #52525b); font-weight: 500; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
     .empty { color: var(--text-secondary, #71717a); font-size: 12px; padding: 8px 0; }
@@ -182,27 +196,92 @@
     }
     .trigger-label { font-size: 12px; font-weight: 600; white-space: nowrap; }
     .rule-list { display: flex; flex-direction: column; gap: 7px; }
-    .rule-row {
+    .rule-item {
       display: flex;
-      align-items: flex-start;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .rule-row {
+      display: grid;
+      grid-template-columns: 128px minmax(0, 1fr) 34px;
+      align-items: start;
+      gap: 8px;
+    }
+    .rule-scope-row {
+      display: flex;
+      align-items: center;
       gap: 8px;
       flex-wrap: wrap;
+      padding-left: 136px;
     }
+    .rule-scope-btn {
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--bg-surface, #fff);
+      color: var(--text-secondary, #52525b);
+      border: 1px solid var(--border-default, #d4d4d8);
+    }
+    .rule-scope-btn.scoped {
+      color: var(--text-primary, #18181b);
+      border-color: var(--text-primary, #18181b);
+      font-weight: 500;
+    }
+    .rule-repo-drawer {
+      margin-left: 136px;
+      background: var(--bg-surface, #fff);
+      border: 1px solid var(--border-default, #e4e4e7);
+      border-radius: 9px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .rule-repo-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--text-secondary, #52525b);
+    }
+    .rule-repo-org { font-size: 11px; font-weight: 600; margin-bottom: 4px; color: var(--text-primary, #18181b); }
+    .rule-repo-chips {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+      gap: 5px;
+    }
+    .rule-repo-chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 7px;
+      border-radius: 6px;
+      border: 1px solid var(--border-default, #e4e4e7);
+      background: var(--bg-app, #fafafa);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .rule-repo-chip:hover { border-color: var(--text-secondary, #a1a1aa); }
+    .rule-repo-chip input { margin: 0; accent-color: var(--text-primary, #18181b); }
     .trigger-input {
-      width: 132px;
-      flex-shrink: 0;
-      padding: 6px 9px;
+      width: 100%;
+      min-height: 34px;
+      padding: 6px 10px;
       border: 1px solid var(--border-default, #d4d4d8);
       border-radius: 7px;
       background: var(--bg-surface, #fff);
       color: var(--text-primary, #18181b);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 12px;
+      line-height: 1.4;
     }
     .prompt-input {
-      flex: 1;
-      min-width: 180px;
-      padding: 6px 9px;
+      width: 100%;
+      min-height: 34px;
+      padding: 7px 10px;
       border: 1px solid var(--border-default, #d4d4d8);
       border-radius: 7px;
       background: var(--bg-surface, #fff);
@@ -210,15 +289,37 @@
       font-family: inherit;
       font-size: 12px;
       resize: vertical;
-      min-height: 31px;
-      line-height: 1.4;
+      line-height: 1.45;
+      overflow-y: auto;
     }
     .rule-remove {
-      flex-shrink: 0;
-      padding: 5px 9px;
-      font-size: 12px;
-      line-height: 1.2;
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      line-height: 1;
       color: var(--text-secondary, #52525b);
+    }
+    @media (max-width: 560px) {
+      .rule-item {
+        padding: 8px;
+        border-radius: 8px;
+        border: 1px solid var(--border-default, #e4e4e7);
+        background: var(--bg-surface, #fff);
+      }
+      .rule-row {
+        grid-template-columns: minmax(0, 1fr) 34px;
+        gap: 6px;
+      }
+      .rule-row .trigger-input { grid-column: 1; grid-row: 1; }
+      .rule-row .rule-remove { grid-column: 2; grid-row: 1; }
+      .rule-row .prompt-input { grid-column: 1 / -1; grid-row: 2; min-height: 54px; }
+      .rule-scope-row { padding-left: 0; }
+      .rule-repo-drawer { margin-left: 0; }
+      .rule-repo-chips { grid-template-columns: 1fr; }
     }
     .trigger-foot {
       display: flex;
@@ -253,10 +354,12 @@
     /** @type {Set<string> | null} */
     let draftSet = null
     let dirty = false
-    /** @type {Array<{ command: string; prompt: string }> | null} */
+    /** @type {Array<{ command: string; prompt: string; repos: string[] | null }> | null} */
     let rulesDraft = null
     let reqTriggerDraft = null
     let triggerDirty = false
+    /** @type {number | null} */
+    let expandedRuleIdx = null
     let savedBanner = ''
     let triggerBanner = ''
 
@@ -314,8 +417,12 @@
       if (rulesDraft === null) {
         const src = Array.isArray(bot.rules) && bot.rules.length > 0
           ? bot.rules
-          : [{ command: bot.trigger || `/${bot.botHandle}`, prompt: '' }]
-        rulesDraft = src.map((r) => ({ command: String(r.command || ''), prompt: String(r.prompt || '') }))
+          : [{ command: bot.trigger || `/${bot.botHandle}`, prompt: '', repos: null }]
+        rulesDraft = src.map((r) => ({
+          command: String(r.command || ''),
+          prompt: String(r.prompt || ''),
+          repos: Array.isArray(r.repos) && r.repos.length > 0 ? [...r.repos] : null,
+        }))
       }
       if (reqTriggerDraft === null) reqTriggerDraft = Boolean(bot.requireTrigger)
       return { rules: rulesDraft, requireTrigger: reqTriggerDraft }
@@ -323,24 +430,18 @@
 
     function sourceHint(bot) {
       if (!bot) return ''
-      const trig = bot.trigger ? t(` · 指派指令：${bot.trigger}`, ` · Dispatch: ${bot.trigger}`) : ''
-      if (bot.source === 'console') {
-        return (bot.mode === 'all'
-          ? t('当前监听：全部已开放组织与仓库', 'Watching: all authorized orgs and repos')
-          : t('当前监听：已为本 Bot 独立保存（支持跨组织勾选）', 'Watching: saved per Bot (cross-org enabled)')) + trig
+      if (bot.source === 'console' && bot.mode === 'list') {
+        return bot.repos.length === 0 ? t('已暂停', 'Paused') : t(`已选 ${bot.repos.length} 仓`, `${bot.repos.length} selected`)
       }
-      return t('当前监听：默认全部已开放组织与仓库', 'Watching: default (all authorized orgs and repos)') + trig
+      return t('监听全部已授权仓库', 'Watching all authorized repos')
     }
 
     function triggerSourceHint(bot) {
       if (!bot) return ''
-      const parts = []
-      if (bot.triggerSource === 'console') parts.push(t('指令已按本 Bot 单独保存（覆盖弹窗）', 'Command saved per Bot (overrides modal)'))
-      else if (bot.triggerSource === 'channel') parts.push(t('指令来自渠道弹窗', 'Command from channel modal'))
-      else parts.push(t(`指令默认 /${bot.botHandle}`, `Default /${bot.botHandle}`))
-      if (bot.requireTriggerSource === 'console') parts.push(t('开关为本 Bot 独立设置', 'Switch overridden per Bot'))
-      else parts.push(t('开关跟随插件全局默认', 'Switch follows global default'))
-      return parts.join(' · ')
+      if (bot.triggerSource === 'console' || bot.requireTriggerSource === 'console') {
+        return t('已单独保存', 'Custom')
+      }
+      return t('默认配置', 'Default')
     }
 
     function render() {
@@ -399,24 +500,79 @@
         ? `<div class="trigger-box">
             <div class="trigger-head">
               <div class="trigger-head-left">
-                <span class="trigger-label">${t('指派指令与专属提示词', 'Dispatch commands & prompts')}</span>
+                <span class="trigger-label">${t('指令', 'Commands')}</span>
                 <label class="trigger-toggle">
                   <input type="checkbox" id="trigger-req" ${trigDraft.requireTrigger ? 'checked' : ''} />
-                  <span>${t('仅含以上指令时触发此 Bot', 'Only trigger on these commands')}</span>
+                  <span>${t('只在写了指令时触发', 'Commands only')}</span>
                 </label>
               </div>
               <button class="sm" id="btn-add-rule">${t('+ 添加指令', '+ Add command')}</button>
             </div>
             <div class="rule-list">
               ${trigDraft.rules
-                .map(
-                  (r, idx) => `
-                <div class="rule-row">
-                  <input class="trigger-input" type="text" data-rule-cmd="${idx}" maxlength="60" placeholder="/bug / /xa" value="${esc(r.command)}" />
-                  <textarea class="prompt-input" rows="1" data-rule-prompt="${idx}" maxlength="1000" placeholder="${t('专属提示词（可留空，留空则直接透传原消息）', 'Optional prompt (leave empty to pass message as-is)')}">${esc(r.prompt)}</textarea>
-                  <button class="rule-remove" type="button" data-rule-del="${idx}" title="${t('删除此指令', 'Remove')}">×</button>
-                </div>`,
-                )
+                .map((r, idx) => {
+                  const ruleRepos = Array.isArray(r.repos) && r.repos.length > 0 ? r.repos : null
+                  const isOpen = expandedRuleIdx === idx
+                  const scopeBtnLabel = ruleRepos
+                    ? t(`限定 ${ruleRepos.length} 仓`, `${ruleRepos.length} repos`)
+                    : t('全部仓库', 'All repos')
+                  const availableInstalls = installs
+                    .map((inst) => {
+                      const orgName = inst.accountLogin || 'unknown'
+                      const orgRepos = (Array.isArray(inst.repositories) ? inst.repositories : []).filter((repo) =>
+                        activeBot.mode === 'all'
+                          ? true
+                          : (activeBot.repos || []).some((x) => x.toLowerCase() === repo.toLowerCase()),
+                      )
+                      return { orgName, orgRepos }
+                    })
+                    .filter((g) => g.orgRepos.length > 0)
+                  const drawerHtml = isOpen
+                    ? `<div class="rule-repo-drawer">
+                        <div class="rule-repo-head">
+                          <span>${t('只对勾中的仓库生效，不勾就用全部', 'Leave empty for all Bot repos')}</span>
+                          <div class="actions">
+                            <button class="sm" type="button" data-rule-repos-all="${idx}">${t('用全部', 'All')}</button>
+                            <button class="sm" type="button" data-rule-scope-toggle="${idx}">${t('收起', 'Done')}</button>
+                          </div>
+                        </div>
+                        ${
+                          availableInstalls.length > 0
+                            ? availableInstalls
+                                .map(
+                                  (g) => `
+                          <div>
+                            <div class="rule-repo-org">${esc(g.orgName)}</div>
+                            <div class="rule-repo-chips">
+                              ${g.orgRepos
+                                .map((repo) => {
+                                  const shortName = repo.includes('/') ? repo.split('/')[1] : repo
+                                  const checked = ruleRepos && ruleRepos.some((x) => x.toLowerCase() === repo.toLowerCase()) ? 'checked' : ''
+                                  return `<label class="rule-repo-chip" title="${esc(repo)}"><input type="checkbox" data-rule-repo="${idx}" value="${esc(repo)}" ${checked} /><span>${esc(shortName)}</span></label>`
+                                })
+                                .join('')}
+                            </div>
+                          </div>`,
+                                )
+                                .join('')
+                            : `<div class="empty">${t('本 Bot 当前未勾选任何仓库（请先在下方选仓）', 'No repositories selected for this Bot yet.')}</div>`
+                        }
+                      </div>`
+                    : ''
+                  return `
+                <div class="rule-item">
+                  <div class="rule-row">
+                    <input class="trigger-input" type="text" data-rule-cmd="${idx}" maxlength="60" placeholder="/bug / /xa" value="${esc(r.command)}" />
+                    <textarea class="prompt-input" rows="1" data-rule-prompt="${idx}" maxlength="1000" placeholder="${t('提示词（可不填）', 'Prompt (optional)')}">${esc(r.prompt)}</textarea>
+                    <button class="rule-remove" type="button" data-rule-del="${idx}" title="${t('删除此指令', 'Remove')}">×</button>
+                  </div>
+                  <div class="rule-scope-row">
+                    <button class="rule-scope-btn ${ruleRepos ? 'scoped' : ''}" type="button" data-rule-scope-toggle="${idx}">${esc(scopeBtnLabel)} ${isOpen ? '▴' : '▾'}</button>
+                    ${ruleRepos ? `<span class="trigger-hint">${esc(ruleRepos.slice(0, 2).join(', '))}${ruleRepos.length > 2 ? ` +${ruleRepos.length - 2}` : ''}</span>` : ''}
+                  </div>
+                  ${drawerHtml}
+                </div>`
+                })
                 .join('')}
             </div>
             <div class="trigger-foot">
@@ -485,7 +641,7 @@
       const events = snap.recentEvents || []
       const eventsHtml =
         events.length > 0
-          ? `<table>
+          ? `<div class="table-wrap"><table>
               <thead><tr><th>${t('事件', 'Event')}</th><th>${t('仓库', 'Repo')}</th><th>${t('作者', 'Author')}</th><th>${t('状态', 'Status')}</th></tr></thead>
               <tbody>
                 ${events.map((ev) => `<tr>
@@ -495,7 +651,7 @@
                   <td class="mono">${esc(ev.status)}</td>
                 </tr>`).join('')}
               </tbody>
-            </table>`
+            </table></div>`
           : `<div class="empty">${t('暂无 Webhook 投递记录。', 'No webhook deliveries yet.')}</div>`
 
       app.innerHTML = `
@@ -506,48 +662,71 @@
               <p class="sub">${esc(snap.relayUrl || '')}</p>
             </div>
             <div class="actions">
-              ${snap.installUrl ? `<button id="btn-install">${t('在 GitHub 增删授权', 'Manage on GitHub')}</button>` : ''}
+              ${snap.installUrl ? `<button id="btn-install">${t('管理授权', 'Manage')}</button>` : ''}
               <button id="btn-reconnect">${t('重连', 'Reconnect')}</button>
               <button id="btn-refresh">${t('刷新', 'Refresh')}</button>
-              <button id="btn-logout">${t('退出登录', 'Sign out')}</button>
+              <button id="btn-logout">${t('退出', 'Sign out')}</button>
             </div>
           </div>
           <div class="metrics">
-            <div class="metric"><div class="metric-label">${t('本机长连接', 'Local WS')}</div><div class="metric-val">${snap.wsConnected ? t('在线', 'On') : t('离线', 'Off')}</div></div>
-            <div class="metric"><div class="metric-label">${t('已绑 Bot', 'Bots')}</div><div class="metric-val">${esc(bots.length)}</div></div>
-            <div class="metric"><div class="metric-label">${t('已开放仓库', 'Authorized')}</div><div class="metric-val">${esc(allRepos.length)}</div></div>
-            <div class="metric"><div class="metric-label">${t('离线待补发', 'Queued')}</div><div class="metric-val">${esc(snap.pendingDeliveries)}</div></div>
+            <div class="metric"><div class="metric-label">${t('连接', 'Status')}</div><div class="metric-val">${snap.wsConnected ? t('在线', 'On') : t('离线', 'Off')}</div></div>
+            <div class="metric"><div class="metric-label">${t('Bot', 'Bots')}</div><div class="metric-val">${esc(bots.length)}</div></div>
+            <div class="metric"><div class="metric-label">${t('仓库', 'Repos')}</div><div class="metric-val">${esc(allRepos.length)}</div></div>
+            <div class="metric"><div class="metric-label">${t('待发', 'Queued')}</div><div class="metric-val">${esc(snap.pendingDeliveries)}</div></div>
           </div>
           <div class="global-bar">
             <label class="trigger-toggle">
               <input type="checkbox" id="global-req-trigger" ${snap.defaultRequireTrigger ? 'checked' : ''} />
-              <span>${t('全局默认：仅含指派指令时触发 Bot', 'Global default: only trigger Bots on dispatch commands')}</span>
+              <span>${t('默认只在写了指令时触发', 'Default: commands only')}</span>
             </label>
-            <span class="sub-note">${t('各 Bot 可在下方单独覆盖', 'Each Bot can override below')}</span>
+            <div class="reaction-controls">
+              <label class="reaction-field">
+                <span>${t('接单表情', 'On accept')}</span>
+                <select id="sel-acc-reaction">
+                  <option value="eyes" ${(snap.acceptedReaction || 'eyes') === 'eyes' ? 'selected' : ''}>👀</option>
+                  <option value="+1" ${snap.acceptedReaction === '+1' ? 'selected' : ''}>👍</option>
+                  <option value="rocket" ${snap.acceptedReaction === 'rocket' ? 'selected' : ''}>🚀</option>
+                  <option value="hooray" ${snap.acceptedReaction === 'hooray' ? 'selected' : ''}>🎉</option>
+                  <option value="heart" ${snap.acceptedReaction === 'heart' ? 'selected' : ''}>❤️</option>
+                  <option value="none" ${snap.acceptedReaction === 'none' ? 'selected' : ''}>${t('不回', 'None')}</option>
+                </select>
+              </label>
+              <label class="reaction-field">
+                <span>${t('完成表情', 'On done')}</span>
+                <select id="sel-done-reaction">
+                  <option value="none" ${(snap.doneReaction || 'none') === 'none' ? 'selected' : ''}>${t('不回', 'None')}</option>
+                  <option value="+1" ${snap.doneReaction === '+1' ? 'selected' : ''}>👍</option>
+                  <option value="rocket" ${snap.doneReaction === 'rocket' ? 'selected' : ''}>🚀</option>
+                  <option value="hooray" ${snap.doneReaction === 'hooray' ? 'selected' : ''}>🎉</option>
+                  <option value="heart" ${snap.doneReaction === 'heart' ? 'selected' : ''}>❤️</option>
+                  <option value="eyes" ${snap.doneReaction === 'eyes' ? 'selected' : ''}>👀</option>
+                </select>
+              </label>
+            </div>
           </div>
         </div>
         ${alertHtml}
         <div class="card">
           <div class="row">
             <div>
-              <h2>${activeBot ? t(`为 @${activeBot.botHandle} 独立选择监听仓库`, `Repositories for @${activeBot.botHandle}`) : t('已开放的组织与仓库', 'Authorized orgs and repositories')}</h2>
+              <h2>${activeBot ? t(`@${activeBot.botHandle} 的指令和仓库`, `@${activeBot.botHandle}`) : t('已授权仓库', 'Authorized repos')}</h2>
               ${activeBot ? `<div class="scope-meta">${esc(sourceHint(activeBot))}</div>` : ''}
             </div>
             ${activeBot ? `<div class="actions">
-              <button class="sm" id="btn-listen-all">${t('监听全部', 'Watch all')}</button>
-              <button class="primary sm" id="btn-save-repos" ${!dirty ? 'disabled' : ''}>${t(`保存 @${activeBot.botHandle}（${selected.size}）`, `Save @${activeBot.botHandle} (${selected.size})`)}</button>
+              <button class="sm" id="btn-listen-all">${t('全选', 'All')}</button>
+              <button class="primary sm" id="btn-save-repos" ${!dirty ? 'disabled' : ''}>${t(`保存仓库 (${selected.size})`, `Save repos (${selected.size})`)}</button>
             </div>` : ''}
           </div>
           ${botTabsHtml}
           ${triggerBoxHtml}
           <div class="toolbar">
-            <input type="search" id="repo-search" placeholder="${t('搜索组织或仓库名…', 'Filter orgs or repositories…')}" value="${esc(searchQuery)}" />
+            <input type="search" id="repo-search" placeholder="${t('搜组织或仓库…', 'Filter repos…')}" value="${esc(searchQuery)}" />
             ${savedBanner ? `<span class="saved-note">${esc(savedBanner)}</span>` : ''}
           </div>
-          ${orgBoxes || `<div class="empty">${t('没有匹配的已开放仓库。', 'No matching authorized repositories.')}</div>`}
+          ${orgBoxes || `<div class="empty">${t('没有匹配的仓库。', 'No matching repos.')}</div>`}
         </div>
         <div class="card">
-          <h2>${t('最近 Webhook 投递记录', 'Recent Webhook Deliveries')}</h2>
+          <h2>${t('最近消息', 'Recent events')}</h2>
           ${eventsHtml}
         </div>
       `
@@ -562,6 +741,7 @@
           rulesDraft = null
           reqTriggerDraft = null
           triggerDirty = false
+          expandedRuleIdx = null
           savedBanner = ''
           triggerBanner = ''
           render()
@@ -612,7 +792,42 @@
             const idx = Number(el.getAttribute('data-rule-del'))
             if (!rulesDraft) return
             rulesDraft.splice(idx, 1)
-            if (rulesDraft.length === 0) rulesDraft.push({ command: '', prompt: '' })
+            if (rulesDraft.length === 0) rulesDraft.push({ command: '', prompt: '', repos: null })
+            if (expandedRuleIdx === idx) expandedRuleIdx = null
+            else if (expandedRuleIdx !== null && expandedRuleIdx > idx) expandedRuleIdx -= 1
+            triggerDirty = true
+            triggerBanner = ''
+            render()
+          }
+        })
+        document.querySelectorAll('button[data-rule-scope-toggle]').forEach((el) => {
+          el.onclick = () => {
+            const idx = Number(el.getAttribute('data-rule-scope-toggle'))
+            expandedRuleIdx = expandedRuleIdx === idx ? null : idx
+            render()
+          }
+        })
+        document.querySelectorAll('button[data-rule-repos-all]').forEach((el) => {
+          el.onclick = () => {
+            const idx = Number(el.getAttribute('data-rule-repos-all'))
+            if (!rulesDraft || !rulesDraft[idx]) return
+            rulesDraft[idx].repos = null
+            triggerDirty = true
+            triggerBanner = ''
+            render()
+          }
+        })
+        document.querySelectorAll('input[data-rule-repo]').forEach((el) => {
+          el.onchange = () => {
+            const idx = Number(el.getAttribute('data-rule-repo'))
+            const repo = el.value
+            if (!rulesDraft || !rulesDraft[idx] || !repo) return
+            const cur = Array.isArray(rulesDraft[idx].repos) ? [...rulesDraft[idx].repos] : []
+            const lower = repo.toLowerCase()
+            const next = el.checked
+              ? (cur.some((x) => x.toLowerCase() === lower) ? cur : [...cur, repo])
+              : cur.filter((x) => x.toLowerCase() !== lower)
+            rulesDraft[idx].repos = next.length > 0 ? next : null
             triggerDirty = true
             triggerBanner = ''
             render()
@@ -622,7 +837,7 @@
           btnAddRule.onclick = () => {
             if (!rulesDraft) rulesDraft = []
             if (rulesDraft.length >= 20) return
-            rulesDraft.push({ command: '', prompt: '' })
+            rulesDraft.push({ command: '', prompt: '', repos: null })
             triggerDirty = true
             triggerBanner = ''
             render()
@@ -639,9 +854,14 @@
         if (btnSaveTrig) {
           btnSaveTrig.onclick = () => {
             const cleaned = (rulesDraft || [])
-              .map((r) => ({ command: String(r.command || '').trim(), prompt: String(r.prompt || '').trim() }))
+              .map((r) => ({
+                command: String(r.command || '').trim(),
+                prompt: String(r.prompt || '').trim(),
+                repos: Array.isArray(r.repos) && r.repos.length > 0 ? r.repos : null,
+              }))
               .filter((r) => r.command.length > 0)
             triggerDirty = false
+            expandedRuleIdx = null
             triggerBanner = cleaned.length > 0
               ? t(`已保存 @${activeBot.botHandle} 的 ${cleaned.length} 条指派指令`, `Saved ${cleaned.length} command rules for @${activeBot.botHandle}`)
               : t(`已清空自定义指令，恢复 @${activeBot.botHandle} 默认`, `Cleared custom rules; restored @${activeBot.botHandle} default`)
@@ -658,6 +878,7 @@
             rulesDraft = null
             reqTriggerDraft = null
             triggerDirty = false
+            expandedRuleIdx = null
             triggerBanner = t(`已恢复 @${activeBot.botHandle} 为弹窗与全局默认`, `Reset @${activeBot.botHandle} to defaults`)
             send({
               type: 'saveBotTrigger',
@@ -726,12 +947,24 @@
           send({ type: 'saveGlobalDefaults', requireTrigger: Boolean(e.target.checked) })
         }
       }
+      const selAccReaction = document.getElementById('sel-acc-reaction')
+      if (selAccReaction) {
+        selAccReaction.onchange = (e) => {
+          send({ type: 'saveGlobalDefaults', acceptedReaction: e.target.value })
+        }
+      }
+      const selDoneReaction = document.getElementById('sel-done-reaction')
+      if (selDoneReaction) {
+        selDoneReaction.onchange = (e) => {
+          send({ type: 'saveGlobalDefaults', doneReaction: e.target.value })
+        }
+      }
       const btnReconnect = document.getElementById('btn-reconnect')
       if (btnReconnect) btnReconnect.onclick = () => { loading = true; render(); send({ type: 'reconnect' }) }
       const btnRefresh = document.getElementById('btn-refresh')
-      if (btnRefresh) btnRefresh.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; savedBanner = ''; triggerBanner = ''; loading = true; render(); send({ type: 'load' }) }
+      if (btnRefresh) btnRefresh.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; expandedRuleIdx = null; savedBanner = ''; triggerBanner = ''; loading = true; render(); send({ type: 'load' }) }
       const btnLogout = document.getElementById('btn-logout')
-      if (btnLogout) btnLogout.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; savedBanner = ''; triggerBanner = ''; loading = true; render(); send({ type: 'logout' }) }
+      if (btnLogout) btnLogout.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; expandedRuleIdx = null; savedBanner = ''; triggerBanner = ''; loading = true; render(); send({ type: 'logout' }) }
     }
 
     if (typeof kettu !== 'undefined') {

@@ -283,10 +283,17 @@ export async function postAppComment({ appId, privateKeyPem, installationId, rep
   }
 }
 
+export const ALLOWED_REACTIONS = new Set(['+1', '-1', 'laugh', 'confused', 'heart', 'hooray', 'rocket', 'eyes'])
+
 /**
- * @param {{ appId: string; privateKeyPem: string; installationId: number; repo: string; number: number; commentId?: number | null; apiBase?: string }} params
+ * Adds a GitHub emoji reaction to an issue or comment.
+ * @param {{ appId: string; privateKeyPem: string; installationId: number; repo: string; number: number; commentId?: number | null; content: string; apiBase?: string }} params
  */
-export async function addAppEyesReaction({ appId, privateKeyPem, installationId, repo, number, commentId, apiBase }) {
+export async function addAppReaction({ appId, privateKeyPem, installationId, repo, number, commentId, content, apiBase }) {
+  const emoji = String(content ?? '').trim()
+  if (!ALLOWED_REACTIONS.has(emoji)) {
+    throw new Error(`Unsupported GitHub reaction: ${emoji}`)
+  }
   const base = normalizeApiBase(apiBase)
   const token = await getInstallationToken({ appId, privateKeyPem, installationId, apiBase: base })
   const path = commentId
@@ -301,11 +308,19 @@ export async function addAppEyesReaction({ appId, privateKeyPem, installationId,
       'user-agent': USER_AGENT,
       'content-type': 'application/json',
     },
-    body: JSON.stringify({ content: 'eyes' }),
+    body: JSON.stringify({ content: emoji }),
   })
   if (!res.ok) {
-    throw new Error(`GitHub eyes reaction failed (${repo}#${number}, HTTP ${res.status}).`)
+    throw new Error(`GitHub ${emoji} reaction failed (${repo}#${number}, HTTP ${res.status}).`)
   }
+}
+
+/**
+ * Backwards-compatible helper for adding an `eyes` reaction.
+ * @param {{ appId: string; privateKeyPem: string; installationId: number; repo: string; number: number; commentId?: number | null; apiBase?: string }} params
+ */
+export async function addAppEyesReaction(params) {
+  return addAppReaction({ ...params, content: 'eyes' })
 }
 
 /**

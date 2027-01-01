@@ -12,7 +12,8 @@ import {
   verifySetupAuth,
 } from './crypto.mjs'
 import {
-  addAppEyesReaction,
+  ALLOWED_REACTIONS,
+  addAppReaction,
   exchangeManifestCode,
   exchangeOAuthCode,
   fetchGitHubUser,
@@ -247,14 +248,16 @@ export function createRelayServer(options = {}) {
           return
         }
         try {
-          if (data.reaction === 'eyes') {
-            await addAppEyesReaction({
+          const reqReaction = typeof data.reaction === 'string' ? data.reaction.trim() : ''
+          if (reqReaction && ALLOWED_REACTIONS.has(reqReaction)) {
+            await addAppReaction({
               appId: config.appId,
               privateKeyPem: config.privateKeyPem,
               installationId,
               repo,
               number: num,
               commentId: typeof data.commentId === 'number' ? data.commentId : null,
+              content: reqReaction,
               apiBase: config.githubApiBase,
             })
           } else if (typeof data.body === 'string' && data.body.trim()) {

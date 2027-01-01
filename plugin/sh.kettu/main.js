@@ -1,7 +1,7 @@
 // @ts-check
 
 /**
- * GitHub Live Bot plugin (v0.8.3):
+ * GitHub Live Bot plugin (v0.8.4):
  * - Clean install: no `page: true` clutter on the plugin page and zero network calls on load.
  * - Console lives in the sidebar `GitHub` page (`sidebar.page`) and command palette (`open-console`).
  * - Sign in ONCE with GitHub OAuth (zero manual URL/Token).
@@ -21,6 +21,10 @@ const STORAGE_BOT_TRIGGERS_KEY = 'bot_triggers'
 const STORAGE_BOT_COMMAND_RULES_KEY = 'bot_command_rules'
 const STORAGE_BOT_REQ_TRIGGER_KEY = 'bot_require_trigger'
 const STORAGE_GLOBAL_REQ_TRIGGER_KEY = 'default_require_trigger'
+const STORAGE_ACCEPTED_REACTION_KEY = 'accepted_reaction'
+const STORAGE_DONE_REACTION_KEY = 'done_reaction'
+const ALLOWED_REACTION_CHOICES = new Set(['none', 'eyes', '+1', 'rocket', 'hooray', 'heart', 'laugh', 'confused'])
+const ACK_ONLY_BODY_RE = /^(?:收到|已收到|好的|ok|okay|got\s+it|received|acknowledged)[。！.!]*$/i
 const MAX_COMMAND_RULES = 20
 const MAX_COMMAND_PROMPT_CHARS = 1_000
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
@@ -50,7 +54,7 @@ const MAX_DELIVERY_META = 500
  *   login: string
  * }} StoredAuth
  *
- * @typedef {{ command: string; prompt: string }} BotCommandRule
+ * @typedef {{ command: string; prompt: string; repos: string[] | null }} BotCommandRule
  *
  * @typedef {{
  *   ref: import('../node_modules/@kettuai/plugin-api/index').BotChannelConnectionRef
@@ -88,6 +92,8 @@ const MAX_DELIVERY_META = 500
 const runtime = {
   events: [...DEFAULT_EVENTS],
   requireTrigger: false,
+  acceptedReaction: 'eyes',
+  doneReaction: 'none',
   hostId: 'kettu-host',
   appSlug: /** @type {string | null} */ (null),
   socketId: /** @type {string | null} */ (null),
@@ -192,6 +198,32 @@ async function readRequireTriggerSetting() {
 async function saveGlobalRequireTrigger(enabled) {
   runtime.requireTrigger = enabled === true
   await kettu.call('storage.set', STORAGE_GLOBAL_REQ_TRIGGER_KEY, runtime.requireTrigger)
+}
+
+/** @param {unknown} raw @param {string} fallback */
+function normalizeReactionChoice(raw, fallback) {
+  const val = typeof raw === 'string' ? raw.trim() : ''
+  return ALLOWED_REACTION_CHOICES.has(val) ? val : fallback
+}
+
+async function readReactionSettings() {
+  try {
+    const acc = await kettu.call('storage.get', STORAGE_ACCEPTED_REACTION_KEY)
+    const done = await kettu.call('storage.get', STORAGE_DONE_REACTION_KEY)
+    runtime.acceptedReaction = normalizeReactionChoice(acc, 'eyes')
+    runtime.doneReaction = normalizeReactionChoice(done, 'none')
+  } catch {
+    runtime.acceptedReaction = 'eyes'
+    runtime.doneReaction = 'none'
+  }
+}
+
+/** @param {string} accepted @param {string} done */
+async function saveReactionSettings(accepted, done) {
+  runtime.acceptedReaction = normalizeReactionChoice(accepted, runtime.acceptedReaction)
+  runtime.doneReaction = normalizeReactionChoice(done, runtime.doneReaction)
+  await kettu.call('storage.set', STORAGE_ACCEPTED_REACTION_KEY, runtime.acceptedReaction)
+  await kettu.call('storage.set', STORAGE_DONE_REACTION_KEY, runtime.doneReaction)
 }
 
 async function readEventsSetting() {
@@ -341,7 +373,10 @@ function normalizeCommandRules(raw) {
     if (seen.has(key)) continue
     seen.add(key)
     const prompt = clip(String(item.prompt ?? '').trim(), MAX_COMMAND_PROMPT_CHARS)
-    out.push({ command, prompt })
+    const repos = Array.isArray(item.repos)
+      ? [...new Set(item.repos.map((r) => String(r).trim()).filter((r) => REPO_PATTERN.test(r)))]
+      : null
+    out.push({ command, prompt, repos: repos && repos.length > 0 ? repos : null })
     if (out.length >= MAX_COMMAND_RULES) break
   }
   return out
@@ -401,12 +436,12 @@ function resolveEffectiveCommandRules(connectionId, channelTrigger, botHandle) {
   }
   if (Object.prototype.hasOwnProperty.call(runtime.botTriggers, connectionId) && runtime.botTriggers[connectionId]) {
     const cmd = runtime.botTriggers[connectionId]
-    return { rules: [{ command: cmd, prompt: '' }], trigger: cmd, source: 'console', defaultTrigger: fallback }
+    return { rules: [{ command: cmd, prompt: '', repos: null }], trigger: cmd, source: 'console', defaultTrigger: fallback }
   }
   if (modalTrigger) {
-    return { rules: [{ command: modalTrigger, prompt: '' }], trigger: modalTrigger, source: 'channel', defaultTrigger: fallback }
+    return { rules: [{ command: modalTrigger, prompt: '', repos: null }], trigger: modalTrigger, source: 'channel', defaultTrigger: fallback }
   }
-  return { rules: fallback ? [{ command: fallback, prompt: '' }] : [], trigger: fallback, source: 'default', defaultTrigger: fallback }
+  return { rules: fallback ? [{ command: fallback, prompt: '', repos: null }] : [], trigger: fallback, source: 'default', defaultTrigger: fallback }
 }
 
 /**
@@ -473,10 +508,16 @@ async function hostKnowsRoles(connectionId) {
  */
 function formatCompactScope(scope, isZh) {
   if (scope.mode === 'all') {
-    return runtime.authorizedRepoCount > 0 ? String(runtime.authorizedRepoCount) : isZh ? '全部' : 'all'
+    return runtime.authorizedRepoCount > 0
+      ? isZh
+        ? `${runtime.authorizedRepoCount} 仓`
+        : `${runtime.authorizedRepoCount} repos`
+      : isZh
+        ? '全部'
+        : 'all'
   }
   if (scope.repos.length === 0) return isZh ? '已暂停' : 'paused'
-  return String(scope.repos.length)
+  return isZh ? `${scope.repos.length} 仓` : `${scope.repos.length} repos`
 }
 
 /**
@@ -713,7 +754,13 @@ function matchEntriesWithRule(delivery) {
   /** @type {Array<{ entry: BotEntry; rule: BotCommandRule | null }>} */
   const byTrigger = []
   for (const entry of all) {
-    const matched = entry.rules.find((rule) => matchesTrigger(delivery.summary, delivery.title, rule.command))
+    const matched = entry.rules.find((rule) => {
+      if (!matchesTrigger(delivery.summary, delivery.title, rule.command)) return false
+      if (Array.isArray(rule.repos) && rule.repos.length > 0) {
+        return rule.repos.some((r) => r.toLowerCase() === wantRepo)
+      }
+      return true
+    })
     if (matched) byTrigger.push({ entry, rule: matched })
   }
   if (byTrigger.length > 0) return byTrigger
@@ -809,6 +856,7 @@ async function buildBotSummaries() {
 async function buildConsoleSnapshot() {
   const auth = await readStoredAuth()
   runtime.requireTrigger = await readRequireTriggerSetting()
+  await readReactionSettings()
   const bots = await buildBotSummaries()
   if (!auth) {
     let oauthConfigured = false
@@ -919,6 +967,8 @@ async function buildConsoleSnapshot() {
       bots,
       recentEvents: Array.isArray(data.recentEvents) ? data.recentEvents : [],
       defaultRequireTrigger: runtime.requireTrigger,
+      acceptedReaction: runtime.acceptedReaction,
+      doneReaction: runtime.doneReaction,
       errorMessage: null,
     }
   } catch (err) {
@@ -1247,6 +1297,7 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
 
   runtime.events = await readEventsSetting()
   runtime.requireTrigger = await readRequireTriggerSetting()
+  await readReactionSettings()
   runtime.botRepos = await readBotReposMap()
   runtime.botTriggers = await readBotTriggersMap()
   runtime.botCommandRules = await readBotCommandRulesMap()
@@ -1325,7 +1376,28 @@ kettu.on('botChannel.reply', async (event) => {
   }
 
   if (event.payload.status === 'accepted') {
-    console.info(`Sending eyes reaction for ${repo}#${number}`)
+    if (runtime.acceptedReaction !== 'none') {
+      console.info(`Sending ${runtime.acceptedReaction} reaction for ${repo}#${number}`)
+      await kettu.call('network.ws.send', {
+        id: runtime.socketId,
+        data: JSON.stringify({
+          type: 'reply',
+          deliveryId: event.deliveryId ?? '',
+          repo,
+          number,
+          installationId,
+          commentId: meta?.commentId ?? null,
+          reaction: runtime.acceptedReaction,
+        }),
+      })
+    }
+    return
+  }
+
+  const rawBody = String(event.payload.body ?? '').trim()
+  const isAckStub = !event.payload.title && ACK_ONLY_BODY_RE.test(rawBody)
+  if (runtime.doneReaction !== 'none') {
+    console.info(`Sending ${runtime.doneReaction} done reaction for ${repo}#${number}`)
     await kettu.call('network.ws.send', {
       id: runtime.socketId,
       data: JSON.stringify({
@@ -1335,10 +1407,13 @@ kettu.on('botChannel.reply', async (event) => {
         number,
         installationId,
         commentId: meta?.commentId ?? null,
-        reaction: 'eyes',
+        reaction: runtime.doneReaction,
       }),
     })
-    return
+    if (isAckStub) {
+      console.info(`Suppressed ack-only text comment for ${repo}#${number} (covered by ${runtime.doneReaction})`)
+      return
+    }
   }
 
   const header = event.payload.title ? `**${event.payload.title}**\n\n` : ''
@@ -1395,7 +1470,15 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
     await closeSocket()
     await reportAllStatus('off', null)
   } else if (action === 'saveGlobalDefaults') {
-    await saveGlobalRequireTrigger(Boolean(msg.requireTrigger))
+    if (typeof msg.requireTrigger === 'boolean') {
+      await saveGlobalRequireTrigger(msg.requireTrigger)
+    }
+    if (msg.acceptedReaction !== undefined || msg.doneReaction !== undefined) {
+      await saveReactionSettings(
+        msg.acceptedReaction === undefined ? runtime.acceptedReaction : String(msg.acceptedReaction),
+        msg.doneReaction === undefined ? runtime.doneReaction : String(msg.doneReaction),
+      )
+    }
   } else if (action === 'saveBotRepos') {
     const connectionId = typeof msg.connectionId === 'string' ? msg.connectionId.trim() : ''
     if (connectionId && entries.has(connectionId)) {
