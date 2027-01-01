@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0 - 2027-01-01
+
+- Replaced the modal's manual `repos` text field with an optional `note` label (`Connection note`), since Kettu requires at least 1 static field on `connection` channels and does not support dynamic multi-select dropdowns inside the modal.
+- Cross-org repository selection is now 100% unified in the sidebar **GitHub** page per Bot, and any optional `note` appears in the Bot pill and channel status row.
+
 ## 0.6.1 - 2027-01-01
 
 - Fixed Search action `open-console`: calls `ui.openView('status')` (which opens the `sidebar.page` directly) instead of returning `open.view`, which Kettu reserves for `pane` views.

@@ -24,7 +24,7 @@ Tracks the development plan in [Issue #1](https://github.com/cuisongliu/kettu-gi
    - To add/remove authorized organizations or repositories on GitHub, click **Manage on GitHub**.
 3. **Add GitHub to one or more Bots**
    - Open any Bot's **Settings › External Channels › + Connect GitHub**.
-   - Leave **Repositories for this Bot** empty to pick repos visually in the sidebar console (or enter comma-separated `owner/repo` overrides).
+   - Optionally enter a short **Connection note** (e.g. `Frontend`) — Kettu requires at least 1 static field on `connection` channels. No URL, Token, or manual repo typing is needed here.
    - Configure **Who may ask** (`owner` / `maintainer` / `other`) and **Agent & model** as needed, then click **Save**.
 4. **Pick different repositories per Bot**
    - Return to the sidebar **GitHub** page.
