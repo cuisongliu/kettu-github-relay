@@ -5,7 +5,7 @@ import test from 'node:test'
 import { loadPlugin } from '@kettuai/plugin-api/testing'
 
 const PLUGIN_DIR = path.resolve(import.meta.dirname, '..')
-const RELAY = 'https://stgxuaxuewyn.sealosbja.site'
+const RELAY = 'https://regokokhxkvd.usw-1.sealos.app'
 const AUTH_STORAGE = {
   oauth_session: { token: 'kgr_test_session', githubId: '4150905', login: 'cuisongliu' },
 }

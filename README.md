@@ -39,7 +39,7 @@ Tracks the development plan in [Issue #1](https://github.com/cuisongliu/kettu-gi
 ## Architecture
 
 - **`server/`** — Lightweight Node.js 22+ container (`node:http` + `node:crypto` + `node:sqlite` + `ws`) receiving GitHub webhooks (`X-Hub-Signature-256` verification + `X-GitHub-Delivery` idempotency), compacting payloads (≤ 16 KB), buffering offline deliveries in SQLite, holding multiplexed outbound WebSockets from Kettu plugins, and posting replies/reactions as `<app>[bot]`. Accepts **both PKCS#1 and PKCS#8** GitHub App private keys natively.
-- **`plugin/`** — Kettu plugin (`bots.bridge`, `network:stgxuaxuewyn.sealosbja.site`, `system.open`) with zero secrets committed, `olderKettu` compatibility guard, untrusted-content wrapping for external authors, per-Bot repo isolation, and a sandboxed custom sidebar console (`+ detail fallback`).
+- **`plugin/`** — Kettu plugin (`bots.bridge`, `network:regokokhxkvd.usw-1.sealos.app`, `system.open`) with zero secrets committed, `olderKettu` compatibility guard, untrusted-content wrapping for external authors, per-Bot repo isolation, and a sandboxed custom sidebar console (`+ detail fallback`).
 - **`contracts/protocol.md`** — Shared HTTP and WebSocket protocol.
 - **`.github/workflows/server-image.yml`** — Builds and publishes `ghcr.io/cuisongliu/kettu-github-relay`.
 

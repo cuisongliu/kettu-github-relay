@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "github-relay-bot",
   "displayName": "GitHub Relay Bot",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "description": "GitHub webhooks via Sealos relay, OAuth, per-Bot repos.",
   "author": { "name": "cuisongliu" },
   "homepage": "https://github.com/cuisongliu/kettu-github-relay",
@@ -23,7 +23,7 @@
       "api": 1,
       "permissions": [
         "bots.bridge",
-        "network:stgxuaxuewyn.sealosbja.site",
+        "network:regokokhxkvd.usw-1.sealos.app",
         "system.open"
       ],
       "settings": [

@@ -18,7 +18,7 @@
 
 ### 1. 安装插件
 - 在 Kettu 中安装本仓库的 `plugin/` 目录（或市场包）。
-- 安装过程仅确认权限（`bots.bridge`、`network:stgxuaxuewyn.sealosbja.site`、`system.open`），**不会自动弹出登录或连接中转服务**。
+- 安装过程仅确认权限（`bots.bridge`、`network:regokokhxkvd.usw-1.sealos.app`、`system.open`），**不会自动弹出登录或连接中转服务**。
 
 ### 2. 一键登录 GitHub（只需一次）
 - 点击 Kettu 左侧边栏的 **「GitHub」** 页面（或按 `Cmd/Ctrl + K` 搜索 **「打开 GitHub 中转控制台」**）。
@@ -51,7 +51,7 @@
 ## 架构说明
 
 - **`server/`**：轻量 Node.js 22+ 容器（`node:http` + `node:crypto` + `node:sqlite` + `ws`），校验 `X-Hub-Signature-256`、`X-GitHub-Delivery` 幂等去重、裁剪消息体（≤ 16 KB）、SQLite 离线暂存队列，并通过 RS256 JWT + Installation Token 以 `<app>[bot]` 回复/点赞。原生同时兼容 PKCS#1 和 PKCS#8 私钥。
-- **`plugin/`**：Kettu 插件（`bots.bridge`、`network:stgxuaxuewyn.sealosbja.site`、`system.open`），仓库零密钥，含 `olderKettu` 兼容保护、外部发言 `<github-untrusted-content>` 隔离包裹、按 Bot 独立选仓，以及侧边栏自定义控制台 + `detail` 兜底页。
+- **`plugin/`**：Kettu 插件（`bots.bridge`、`network:regokokhxkvd.usw-1.sealos.app`、`system.open`），仓库零密钥，含 `olderKettu` 兼容保护、外部发言 `<github-untrusted-content>` 隔离包裹、按 Bot 独立选仓，以及侧边栏自定义控制台 + `detail` 兜底页。
 - **`contracts/protocol.md`**：HTTP / WebSocket 通信协议。
 - **`.github/workflows/server-image.yml`**：自动构建发布 `ghcr.io/cuisongliu/kettu-github-relay` 镜像。
 
