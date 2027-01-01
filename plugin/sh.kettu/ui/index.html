@@ -339,6 +339,58 @@
     }
     .trigger-toggle input { margin: 0; accent-color: var(--text-primary, #18181b); }
     .trigger-hint { font-size: 11px; color: var(--text-secondary, #52525b); }
+    .label-box {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      background: var(--bg-subtle, #f4f4f5);
+      border: 1px solid var(--border-default, #e4e4e7);
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin: 0 0 12px;
+    }
+    .label-row {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+      align-items: center;
+      gap: 8px;
+    }
+    .label-input {
+      width: 100%;
+      min-height: 32px;
+      padding: 5px 10px;
+      border: 1px solid var(--border-default, #d4d4d8);
+      border-radius: 7px;
+      background: var(--bg-surface, #fff);
+      color: var(--text-primary, #18181b);
+      font-size: 12px;
+    }
+    .label-mode {
+      border: 1px solid var(--border-default, #d4d4d8);
+      border-radius: 7px;
+      background: var(--bg-surface, #fff);
+      color: var(--text-primary, #18181b);
+      padding: 5px 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    .label-chips { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 11px; color: var(--text-secondary, #52525b); }
+    .label-chip {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      padding: 2px 7px;
+      border-radius: 999px;
+      background: var(--bg-surface, #fff);
+      border: 1px solid var(--border-default, #d4d4d8);
+      color: var(--text-primary, #18181b);
+    }
+    @media (max-width: 560px) {
+      .label-row { grid-template-columns: minmax(0, 1fr) auto; }
+      .label-row .trigger-label { grid-column: 1 / -1; }
+      .label-row .label-input { grid-column: 1 / -1; }
+      .label-row .label-mode { grid-column: 1; }
+      .label-row #btn-save-labels { grid-column: 1 / -1; justify-self: end; }
+    }
   </style>
 </head>
 <body>
@@ -360,6 +412,12 @@
     let triggerDirty = false
     /** @type {number | null} */
     let expandedRuleIdx = null
+    /** @type {string | null} */
+    let labelInputDraft = null
+    /** @type {'or' | 'and' | null} */
+    let labelModeDraft = null
+    let labelDirty = false
+    let labelBanner = ''
     let savedBanner = ''
     let triggerBanner = ''
 
@@ -410,6 +468,14 @@
         draftSet = new Set((bot.repos || []).map((r) => r.toLowerCase()))
       }
       return draftSet
+    }
+
+    function ensureLabelDraft(bot) {
+      if (!bot) return { text: '', mode: 'or' }
+      const saved = bot.labelFilter || { labels: [], mode: 'or' }
+      if (labelInputDraft === null) labelInputDraft = (saved.labels || []).join(', ')
+      if (labelModeDraft === null) labelModeDraft = saved.mode === 'and' ? 'and' : 'or'
+      return { text: labelInputDraft, mode: labelModeDraft }
     }
 
     function ensureTriggerDraft(bot) {
@@ -495,6 +561,29 @@
       const activeBot = activeBotOf(snap)
       const selected = ensureDraftForBot(snap, activeBot)
       const trigDraft = ensureTriggerDraft(activeBot)
+      const lblDraft = ensureLabelDraft(activeBot)
+      const savedLabelList = activeBot && activeBot.labelFilter && Array.isArray(activeBot.labelFilter.labels) ? activeBot.labelFilter.labels : []
+      const labelBoxHtml = activeBot
+        ? `<div class="label-box">
+            <div class="label-row">
+              <span class="trigger-label">${t('标签', 'Labels')}</span>
+              <input class="label-input" type="text" id="label-input" placeholder="${t('多个用逗号隔开，如 bug, P0（可不填）', 'Comma-separated, e.g. bug, P0 (optional)')}" value="${esc(lblDraft.text)}" />
+              <select class="label-mode" id="label-mode">
+                <option value="or" ${lblDraft.mode === 'or' ? 'selected' : ''}>${t('满足任一（或）', 'Any (OR)')}</option>
+                <option value="and" ${lblDraft.mode === 'and' ? 'selected' : ''}>${t('全部满足（且）', 'All (AND)')}</option>
+              </select>
+              ${savedLabelList.length > 0 ? `<button class="sm" type="button" id="btn-clear-labels">${t('清空', 'Clear')}</button>` : ''}
+              <button class="primary sm" type="button" id="btn-save-labels" ${!labelDirty ? 'disabled' : ''}>${t('保存标签', 'Save')}</button>
+            </div>
+            ${
+              labelBanner
+                ? `<div class="label-chips"><span class="saved-note">${esc(labelBanner)}</span></div>`
+                : savedLabelList.length > 0
+                  ? `<div class="label-chips"><span>${activeBot.labelFilter.mode === 'and' ? t('需同时包含：', 'Must have all:') : t('包含任一：', 'Must have any:')}</span>${savedLabelList.map((l) => `<span class="label-chip">${esc(l)}</span>`).join('')}</div>`
+                  : `<div class="label-chips">${t('不填标签则检测全部', 'Leave empty to match all labels')}</div>`
+            }
+          </div>`
+        : ''
       const hasTriggerOverride = activeBot && (activeBot.triggerSource === 'console' || activeBot.requireTriggerSource === 'console')
       const triggerBoxHtml = activeBot
         ? `<div class="trigger-box">
@@ -719,6 +808,7 @@
           </div>
           ${botTabsHtml}
           ${triggerBoxHtml}
+          ${labelBoxHtml}
           <div class="toolbar">
             <input type="search" id="repo-search" placeholder="${t('搜组织或仓库…', 'Filter repos…')}" value="${esc(searchQuery)}" />
             ${savedBanner ? `<span class="saved-note">${esc(savedBanner)}</span>` : ''}
@@ -742,6 +832,10 @@
           reqTriggerDraft = null
           triggerDirty = false
           expandedRuleIdx = null
+          labelInputDraft = null
+          labelModeDraft = null
+          labelDirty = false
+          labelBanner = ''
           savedBanner = ''
           triggerBanner = ''
           render()
@@ -763,6 +857,46 @@
       }
 
       if (activeBot) {
+        const lblInput = document.getElementById('label-input')
+        const lblMode = document.getElementById('label-mode')
+        const btnSaveLbl = document.getElementById('btn-save-labels')
+        const btnClearLbl = document.getElementById('btn-clear-labels')
+        if (lblInput) {
+          lblInput.oninput = (e) => {
+            labelInputDraft = e.target.value
+            labelDirty = true
+            labelBanner = ''
+            if (btnSaveLbl) btnSaveLbl.disabled = false
+          }
+        }
+        if (lblMode) {
+          lblMode.onchange = (e) => {
+            labelModeDraft = e.target.value === 'and' ? 'and' : 'or'
+            labelDirty = true
+            labelBanner = ''
+            if (btnSaveLbl) btnSaveLbl.disabled = false
+          }
+        }
+        if (btnSaveLbl) {
+          btnSaveLbl.onclick = () => {
+            const labels = String(labelInputDraft ?? '').split(/[,，;\n\r]+/).map((s) => s.trim()).filter(Boolean)
+            const mode = labelModeDraft === 'and' ? 'and' : 'or'
+            labelDirty = false
+            labelBanner = labels.length > 0
+              ? t(`已保存 ${labels.length} 个标签（${mode === 'and' ? '且' : '或'}）`, `Saved ${labels.length} labels (${mode.toUpperCase()})`)
+              : t('已清空标签限制', 'Cleared label filter')
+            send({ type: 'saveBotLabels', connectionId: activeBot.connectionId, labels, mode })
+          }
+        }
+        if (btnClearLbl) {
+          btnClearLbl.onclick = () => {
+            labelInputDraft = null
+            labelModeDraft = null
+            labelDirty = false
+            labelBanner = t('已清空标签限制', 'Cleared label filter')
+            send({ type: 'saveBotLabels', connectionId: activeBot.connectionId, filter: null })
+          }
+        }
         const trigReq = document.getElementById('trigger-req')
         const btnAddRule = document.getElementById('btn-add-rule')
         const btnSaveTrig = document.getElementById('btn-save-trigger')
@@ -977,6 +1111,10 @@
           if (!triggerDirty) {
             rulesDraft = null
             reqTriggerDraft = null
+          }
+          if (!labelDirty) {
+            labelInputDraft = null
+            labelModeDraft = null
           }
           render()
         }

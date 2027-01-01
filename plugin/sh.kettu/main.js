@@ -19,6 +19,7 @@ const STORAGE_AUTH_KEY = 'oauth_session'
 const STORAGE_BOT_REPOS_KEY = 'bot_repos'
 const STORAGE_BOT_TRIGGERS_KEY = 'bot_triggers'
 const STORAGE_BOT_COMMAND_RULES_KEY = 'bot_command_rules'
+const STORAGE_BOT_LABEL_FILTERS_KEY = 'bot_label_filters'
 const STORAGE_BOT_REQ_TRIGGER_KEY = 'bot_require_trigger'
 const STORAGE_GLOBAL_REQ_TRIGGER_KEY = 'default_require_trigger'
 const STORAGE_ACCEPTED_REACTION_KEY = 'accepted_reaction'
@@ -55,6 +56,7 @@ const MAX_DELIVERY_META = 500
  * }} StoredAuth
  *
  * @typedef {{ command: string; prompt: string; repos: string[] | null }} BotCommandRule
+ * @typedef {{ labels: string[]; mode: 'or' | 'and' }} BotLabelFilter
  *
  * @typedef {{
  *   ref: import('../node_modules/@kettuai/plugin-api/index').BotChannelConnectionRef
@@ -111,6 +113,8 @@ const runtime = {
   botTriggers: /** @type {Record<string, string>} */ ({}),
   /** @type {Record<string, BotCommandRule[]>} Per-connection console multi-command rules with optional prompts. */
   botCommandRules: /** @type {Record<string, BotCommandRule[]>} */ ({}),
+  /** @type {Record<string, BotLabelFilter>} Per-connection label filter (multiple labels, OR/AND). */
+  botLabelFilters: /** @type {Record<string, BotLabelFilter>} */ ({}),
   /** @type {Record<string, boolean>} Per-connection console `requireTrigger` override. */
   botRequireTrigger: /** @type {Record<string, boolean>} */ ({}),
   /** @type {number} Last known count of authorized repos from `/v1/state` (for status display). */
@@ -409,6 +413,69 @@ async function saveBotCommandRules(connectionId, rules) {
   else next[connectionId] = cleaned
   runtime.botCommandRules = next
   await kettu.call('storage.set', STORAGE_BOT_COMMAND_RULES_KEY, next)
+}
+
+/** @param {unknown} raw @returns {BotLabelFilter} */
+function normalizeLabelFilter(raw) {
+  if (!raw || typeof raw !== 'object') return { labels: [], mode: 'or' }
+  const mode = raw.mode === 'and' ? 'and' : 'or'
+  const items = Array.isArray(raw.labels)
+    ? raw.labels.map((v) => String(v))
+    : typeof raw.labels === 'string'
+      ? raw.labels.split(/[,，;\n\r]+/)
+      : []
+  const seen = new Set()
+  /** @type {string[]} */
+  const labels = []
+  for (const item of items) {
+    const cleaned = clip(item.trim(), 50)
+    if (!cleaned) continue
+    const key = cleaned.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
+    labels.push(cleaned)
+    if (labels.length >= 30) break
+  }
+  return { labels, mode }
+}
+
+/** @returns {Promise<Record<string, BotLabelFilter>>} */
+async function readBotLabelFiltersMap() {
+  try {
+    const raw = await kettu.call('storage.get', STORAGE_BOT_LABEL_FILTERS_KEY)
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      /** @type {Record<string, BotLabelFilter>} */
+      const out = {}
+      for (const [k, v] of Object.entries(raw)) {
+        const cleaned = normalizeLabelFilter(v)
+        if (cleaned.labels.length > 0) out[k] = cleaned
+      }
+      return out
+    }
+  } catch {
+    // Ignore storage read failure.
+  }
+  return {}
+}
+
+/** @param {string} connectionId @param {BotLabelFilter | null | undefined} filter */
+async function saveBotLabelFilter(connectionId, filter) {
+  const next = await readBotLabelFiltersMap()
+  const cleaned = filter === null || filter === undefined ? { labels: [], mode: 'or' } : normalizeLabelFilter(filter)
+  if (cleaned.labels.length === 0) delete next[connectionId]
+  else next[connectionId] = cleaned
+  runtime.botLabelFilters = next
+  await kettu.call('storage.set', STORAGE_BOT_LABEL_FILTERS_KEY, next)
+}
+
+/** @param {string[] | undefined} deliveryLabels @param {BotLabelFilter | undefined} filter */
+function matchesLabelFilter(deliveryLabels, filter) {
+  if (!filter || !Array.isArray(filter.labels) || filter.labels.length === 0) return true
+  const have = new Set((Array.isArray(deliveryLabels) ? deliveryLabels : []).map((l) => String(l).trim().toLowerCase()))
+  if (filter.mode === 'and') {
+    return filter.labels.every((want) => have.has(want.toLowerCase()))
+  }
+  return filter.labels.some((want) => have.has(want.toLowerCase()))
 }
 
 /** @param {BotCommandRule[]} rules */
@@ -747,8 +814,9 @@ function matchEntriesWithRule(delivery) {
 
   const all = [...entries.values()].filter((entry) => {
     const scope = resolveEffectiveScope(entry.ref.id)
-    if (scope.mode === 'all') return true
-    return scope.repos.some((r) => r.toLowerCase() === wantRepo)
+    const repoOk = scope.mode === 'all' || scope.repos.some((r) => r.toLowerCase() === wantRepo)
+    if (!repoOk) return false
+    return matchesLabelFilter(delivery.labels, runtime.botLabelFilters[entry.ref.id])
   })
   if (all.length === 0) return []
   /** @type {Array<{ entry: BotEntry; rule: BotCommandRule | null }>} */
@@ -827,6 +895,7 @@ async function buildBotSummaries() {
   runtime.botRepos = await readBotReposMap()
   runtime.botTriggers = await readBotTriggersMap()
   runtime.botCommandRules = await readBotCommandRulesMap()
+  runtime.botLabelFilters = await readBotLabelFiltersMap()
   runtime.botRequireTrigger = await readBotRequireTriggerMap()
   return [...entries.values()].map((entry) => {
     const scope = resolveEffectiveScope(entry.ref.id)
@@ -841,6 +910,7 @@ async function buildBotSummaries() {
       botHandle: entry.ref.botHandle,
       trigger: trig.trigger,
       rules: trig.rules,
+      labelFilter: runtime.botLabelFilters[entry.ref.id] || { labels: [], mode: 'or' },
       triggerSource: trig.source,
       defaultTrigger: trig.defaultTrigger,
       requireTrigger: reqTrig.requireTrigger,
@@ -1301,6 +1371,7 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
   runtime.botRepos = await readBotReposMap()
   runtime.botTriggers = await readBotTriggersMap()
   runtime.botCommandRules = await readBotCommandRulesMap()
+  runtime.botLabelFilters = await readBotLabelFiltersMap()
   runtime.botRequireTrigger = await readBotRequireTriggerMap()
   const resolved = resolveEffectiveCommandRules(connection.id, channelTrigger, connection.botHandle)
   const trigger = resolved.trigger
@@ -1485,6 +1556,18 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
         msg.acceptedReaction === undefined ? runtime.acceptedReaction : String(msg.acceptedReaction),
         msg.doneReaction === undefined ? runtime.doneReaction : String(msg.doneReaction),
       )
+    }
+  } else if (action === 'saveBotLabels') {
+    const connectionId = typeof msg.connectionId === 'string' ? msg.connectionId.trim() : ''
+    if (connectionId && entries.has(connectionId)) {
+      if (msg.filter === null) {
+        await saveBotLabelFilter(connectionId, null)
+      } else {
+        await saveBotLabelFilter(connectionId, {
+          labels: Array.isArray(msg.labels) ? msg.labels : String(msg.labels ?? '').split(/[,，;\n\r]+/),
+          mode: msg.mode === 'and' ? 'and' : 'or',
+        })
+      }
     }
   } else if (action === 'saveBotRepos') {
     const connectionId = typeof msg.connectionId === 'string' ? msg.connectionId.trim() : ''
