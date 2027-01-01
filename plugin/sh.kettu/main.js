@@ -1,7 +1,7 @@
 // @ts-check
 
 /**
- * GitHub Live Bot plugin (v0.8.6):
+ * GitHub Live Bot plugin (v0.8.7):
  * - Clean install: no `page: true` clutter on the plugin page and zero network calls on load.
  * - Console lives in the sidebar `GitHub` page (`sidebar.page`) and command palette (`open-console`).
  * - Sign in ONCE with GitHub OAuth (zero manual URL/Token).
