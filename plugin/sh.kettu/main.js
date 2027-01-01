@@ -96,7 +96,7 @@ const MAX_PERSISTED_DELIVERY_META = 200
  * }} StoredAuth
  *
  * @typedef {'none' | 'assign' | 'unassign' | 'label' | 'unlabel'} BotRuleAction
- * @typedef {{ command: string; prompt: string; repos: string[] | null; action?: BotRuleAction; roles?: string[] | null }} BotCommandRule
+ * @typedef {{ command: string; prompt: string; repos: string[] | null; action?: BotRuleAction; roles?: string[] | null; labelPrefix?: string }} BotCommandRule
  * @typedef {{ labels: string[]; mode: 'or' | 'and' }} BotLabelFilter
  * @typedef {{
  *   events: string[]
@@ -953,6 +953,22 @@ async function saveBotRequireTrigger(connectionId, requireTrigger) {
   await kettu.call('storage.set', STORAGE_BOT_REQ_TRIGGER_KEY, next)
 }
 
+/** @param {unknown} raw @returns {string} */
+function normalizeLabelPrefix(raw) {
+  const cleaned = String(raw ?? '').replace(/[\r\n\t\s]+/g, '').trim()
+  if (!cleaned) return ''
+  const capped = clip(cleaned, 30)
+  return /[/:\-]$/.test(capped) ? capped : `${capped}/`
+}
+
+/** @param {string} label @param {string} prefix @returns {string} */
+function applyLabelPrefix(label, prefix) {
+  const clean = String(label ?? '').replace(/[\r\n\t]+/g, ' ').trim()
+  if (!clean || !prefix) return clean
+  if (clean.toLowerCase().startsWith(prefix.toLowerCase())) return clean
+  return `${prefix}${clean}`
+}
+
 /** @param {unknown} raw @returns {BotCommandRule[]} */
 function normalizeCommandRules(raw) {
   if (!Array.isArray(raw)) return []
@@ -966,7 +982,8 @@ function normalizeCommandRules(raw) {
     const maxCmdLen = action === 'none' ? 60 : 200
     const command = clip(String(item.command ?? '').replace(/\s+/g, ' ').trim(), maxCmdLen)
     if (!command) continue
-    const key = `${action}:${command.toLowerCase()}`
+    const labelPrefix = action === 'label' || action === 'unlabel' ? normalizeLabelPrefix(item.labelPrefix) : ''
+    const key = `${action}:${labelPrefix.toLowerCase()}:${command.toLowerCase()}`
     if (seen.has(key)) continue
     seen.add(key)
     const prompt = clip(String(item.prompt ?? '').trim(), MAX_COMMAND_PROMPT_CHARS)
@@ -982,6 +999,7 @@ function normalizeCommandRules(raw) {
     const rule = { command, prompt, repos: repos && repos.length > 0 ? repos : null }
     if (action !== 'none') rule.action = action
     if (roles !== null) rule.roles = roles
+    if (labelPrefix) rule.labelPrefix = labelPrefix
     out.push(rule)
     if (out.length >= MAX_COMMAND_RULES) break
   }
@@ -1473,7 +1491,7 @@ function escapeRegExp(text) {
  * @param {string} rawText
  * @param {string} authorLogin
  * @param {string} effectiveRole
- * @param {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[] }>} bindings
+ * @param {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[]; labelPrefix?: string }>} bindings
  */
 function parseIssueOpsFromBindings(rawText, authorLogin, effectiveRole, bindings) {
   const addAssignees = /** @type {string[]} */ ([])
@@ -1482,13 +1500,14 @@ function parseIssueOpsFromBindings(rawText, authorLogin, effectiveRole, bindings
   const removeLabels = /** @type {string[]} */ ([])
   const deniedKinds = /** @type {string[]} */ ([])
 
-  /** @type {Map<string, Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; roles: string[] }>>} */
+  /** @type {Map<string, Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; roles: string[]; labelPrefix: string }>>} */
   const aliasMap = new Map()
   for (const b of bindings) {
+    const labelPrefix = b.labelPrefix ? normalizeLabelPrefix(b.labelPrefix) : ''
     for (const c of b.aliases) {
       const k = c.toLowerCase()
       const list = aliasMap.get(k) || []
-      list.push({ action: b.action, roles: b.roles })
+      list.push({ action: b.action, roles: b.roles, labelPrefix })
       aliasMap.set(k, list)
     }
   }
@@ -1561,9 +1580,9 @@ function parseIssueOpsFromBindings(rawText, authorLogin, effectiveRole, bindings
             pushOp(removeAssignees, addAssignees, targetUser, true)
           }
         } else if (opType === 'label') {
-          for (const l of args) pushOp(addLabels, removeLabels, l, false)
+          for (const l of args) pushOp(addLabels, removeLabels, applyLabelPrefix(l, allowed.labelPrefix), false)
         } else if (opType === 'unlabel') {
-          for (const l of args) pushOp(removeLabels, addLabels, l, false)
+          for (const l of args) pushOp(removeLabels, addLabels, applyLabelPrefix(l, allowed.labelPrefix), false)
         }
       }
       lineRemainder = line.replace(cmdRe, ' ').trim()
@@ -1589,11 +1608,11 @@ function parseIssueOpsFromBindings(rawText, authorLogin, effectiveRole, bindings
  * Collects explicit write-action rule bindings for this delivery from active Bot rules.
  * Falls back to legacy `issue_ops_config` ONLY if that key was explicitly persisted and no Bot defines action rules.
  * @param {DeliveryEnvelope} delivery
- * @returns {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[] }>}
+ * @returns {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[]; labelPrefix?: string }>}
  */
 function collectIssueOpsBindings(delivery) {
   const wantRepo = delivery.repo.toLowerCase()
-  /** @type {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[] }>} */
+  /** @type {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[]; labelPrefix?: string }>} */
   const bindings = []
   let hasAnyExplicitActionRule = false
 
@@ -1611,7 +1630,8 @@ function collectIssueOpsBindings(delivery) {
       const aliases = normalizeSlashCommandList(rule.command, [])
       if (aliases.length === 0) continue
       const roles = Array.isArray(rule.roles) ? rule.roles : [...DEFAULT_ISSUE_OPS_ALLOWED_ROLES]
-      bindings.push({ action: act, aliases, roles })
+      const labelPrefix = act === 'label' || act === 'unlabel' ? normalizeLabelPrefix(rule.labelPrefix) : ''
+      bindings.push({ action: act, aliases, roles, ...(labelPrefix ? { labelPrefix } : {}) })
     }
   }
 
