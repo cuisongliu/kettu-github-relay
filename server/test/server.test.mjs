@@ -563,3 +563,23 @@ test('renderLandingPageHtml shows Chinese intro, install/usage guide, escapes sl
   assert.doesNotMatch(xss, /<script>alert\(1\)<\/script>/)
   assert.match(xss, /待完成配置/)
 })
+
+test('GET and HEAD / and /health return HTTP 200', async () => {
+  const app = createRelayServer({
+    dbPath: ':memory:',
+    env: { RELAY_AUTH_TOKEN: 'tok-test', GITHUB_WEBHOOK_SECRET: 'sec-test' },
+  })
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve))
+  const port = app.server.address().port
+  try {
+    for (const p of ['/', '/health']) {
+      const getRes = await fetch(`http://127.0.0.1:${port}${p}`, { method: 'GET' })
+      assert.equal(getRes.status, 200)
+      const headRes = await fetch(`http://127.0.0.1:${port}${p}`, { method: 'HEAD' })
+      assert.equal(headRes.status, 200)
+      assert.equal(await headRes.text(), '')
+    }
+  } finally {
+    await app.close()
+  }
+})

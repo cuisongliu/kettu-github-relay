@@ -852,7 +852,7 @@ function formatInboundText(delivery, isZh, matchedRule = null) {
         : `[Matched dispatch command: ${matchedRule.command}]\nCommand prompt:\n${matchedRule.prompt}\n\n`
       : ''
   const labelsPart =
-    delivery.labels.length > 0
+    Array.isArray(delivery.labels) && delivery.labels.length > 0
       ? isZh
         ? ` · 标签：${delivery.labels.join(', ')}`
         : ` · Labels: ${delivery.labels.join(', ')}`
@@ -1465,9 +1465,10 @@ kettu.on('botChannel.reply', async (event) => {
     return
   }
 
+  const isDoneReply = !event.payload.status || event.payload.status === 'done'
   const rawBody = String(event.payload.body ?? '').trim()
   const isAckStub = !event.payload.title && ACK_ONLY_BODY_RE.test(rawBody)
-  if (runtime.doneReaction !== 'none') {
+  if (isDoneReply && runtime.doneReaction !== 'none') {
     const replaceReaction =
       runtime.acceptedReaction !== 'none' && runtime.acceptedReaction !== runtime.doneReaction
         ? runtime.acceptedReaction
