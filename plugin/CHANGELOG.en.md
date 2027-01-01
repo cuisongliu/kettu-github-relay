@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.9 - 2027-01-01
+
+- Show @<github-login> in Bot channel identity label (with paused suffix when 0 repos are selected) so Kettu's connected header reads naturally while keeping compact repo counts in detail.
+
 ## 0.8.8 - 2027-01-01
 
 - Seamless reload/upgrade recovery with zero new permissions: persists known_connections, auto-restores active Bots verified via bots.list, reconnects the WebSocket on reload/console open/reply, prunes disabled connections, and avoids resurrecting connections stopped in the current session.
