@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.6 - 2027-01-01
+
+- **Marketplace release docs**: Prioritized one-click Kettu Marketplace install (`@cuisongliu/github-relay-bot`) and removed all `git clone` install instructions.
+
 ## 0.8.5 - 2027-01-01
 
 - **Replace accepted reaction on completion**: When adding the configured done reaction (e.g. `+1`), the relay server now removes this GitHub App bot's own previous accepted reaction (e.g. `eyes`) so only a single reaction remains.
