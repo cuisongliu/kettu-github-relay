@@ -22,6 +22,7 @@ const STORAGE_BOT_COMMAND_RULES_KEY = 'bot_command_rules'
 const STORAGE_BOT_LABEL_FILTERS_KEY = 'bot_label_filters'
 const STORAGE_BOT_REQ_TRIGGER_KEY = 'bot_require_trigger'
 const STORAGE_KNOWN_CONNECTIONS_KEY = 'known_connections'
+const STORAGE_DELIVERY_META_KEY = 'delivery_meta'
 const STORAGE_GLOBAL_REQ_TRIGGER_KEY = 'default_require_trigger'
 const STORAGE_ACCEPTED_REACTION_KEY = 'accepted_reaction'
 const STORAGE_DONE_REACTION_KEY = 'done_reaction'
@@ -58,6 +59,7 @@ const MAX_RETRY_MS = 30_000
 const OAUTH_POLL_INTERVAL_MS = 2_000
 const OAUTH_POLL_MAX_ATTEMPTS = 90
 const MAX_DELIVERY_META = 500
+const MAX_PERSISTED_DELIVERY_META = 200
 
 /**
  * @typedef {{
@@ -143,6 +145,7 @@ let restorePromise = null
 let restoreDone = false
 /** @type {Map<string, { installationId: number | null; repo: string; number: number; commentId: number | null }>} */
 const deliveryMeta = new Map()
+let deliveryMetaLoaded = false
 
 /** @param {unknown} err */
 function errorMessage(err) {
@@ -391,6 +394,7 @@ async function ensureRestored() {
 
       runtime.events = await readEventsSetting()
       await readCiFilterSettings()
+      await ensureDeliveryMetaLoaded()
       runtime.requireTrigger = await readRequireTriggerSetting()
       await readReactionSettings()
       runtime.botRepos = await readBotReposMap()
@@ -865,13 +869,57 @@ function toWsUrl(hostId) {
   return `${RELAY_URL.replace(/^http/i, 'ws')}/v1/host?hostId=${encodeURIComponent(hostId)}`
 }
 
+/** @param {unknown} raw */
+function normalizeDeliveryMeta(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const obj = /** @type {Record<string, unknown>} */ (raw)
+  const repo = typeof obj.repo === 'string' ? obj.repo.trim() : ''
+  const number = Number(obj.number ?? 0)
+  const installationId = typeof obj.installationId === 'number' && Number.isFinite(obj.installationId) ? obj.installationId : null
+  const commentId = typeof obj.commentId === 'number' && Number.isFinite(obj.commentId) ? obj.commentId : null
+  if (!REPO_PATTERN.test(repo) || !Number.isFinite(number) || !installationId) return null
+  return { installationId, repo, number, commentId }
+}
+
+async function ensureDeliveryMetaLoaded() {
+  if (deliveryMetaLoaded) return
+  deliveryMetaLoaded = true
+  try {
+    const raw = await kettu.call('storage.get', STORAGE_DELIVERY_META_KEY)
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+    for (const [deliveryId, entry] of Object.entries(raw)) {
+      if (!deliveryId || deliveryMeta.has(deliveryId)) continue
+      const cleaned = normalizeDeliveryMeta(entry)
+      if (!cleaned) continue
+      if (deliveryMeta.size >= MAX_DELIVERY_META) {
+        const oldest = deliveryMeta.keys().next().value
+        if (oldest !== undefined) deliveryMeta.delete(oldest)
+      }
+      deliveryMeta.set(deliveryId, cleaned)
+    }
+  } catch {
+    // Ignore storage read failure.
+  }
+}
+
+async function persistDeliveryMeta() {
+  const entriesList = [...deliveryMeta.entries()].slice(-MAX_PERSISTED_DELIVERY_META)
+  /** @type {Record<string, { installationId: number | null; repo: string; number: number; commentId: number | null }>} */
+  const out = {}
+  for (const [k, v] of entriesList) out[k] = v
+  await kettu.call('storage.set', STORAGE_DELIVERY_META_KEY, out).catch(() => {})
+}
+
 /** @param {string} deliveryId @param {{ installationId: number | null; repo: string; number: number; commentId: number | null }} meta */
 function rememberDeliveryMeta(deliveryId, meta) {
-  if (deliveryMeta.size >= MAX_DELIVERY_META) {
+  if (deliveryMeta.has(deliveryId)) {
+    deliveryMeta.delete(deliveryId)
+  } else if (deliveryMeta.size >= MAX_DELIVERY_META) {
     const oldest = deliveryMeta.keys().next().value
     if (oldest !== undefined) deliveryMeta.delete(oldest)
   }
   deliveryMeta.set(deliveryId, meta)
+  void persistDeliveryMeta()
 }
 
 async function fetchHealth() {
@@ -1437,13 +1485,6 @@ kettu.on('network.ws.message', async ({ id, data }) => {
   if (parsed?.type !== 'delivery' || !parsed.deliveryId || !parsed.repo) return
 
   const delivery = /** @type {DeliveryEnvelope} */ (parsed)
-  rememberDeliveryMeta(delivery.deliveryId, {
-    installationId: delivery.installationId,
-    repo: delivery.repo,
-    number: delivery.number,
-    commentId: delivery.commentId,
-  })
-
   const target = delivery.number > 0 ? `${delivery.repo}#${delivery.number}` : delivery.repo
   const ciSkipReason = getCiSkipReason(delivery)
   if (ciSkipReason) {
@@ -1461,6 +1502,13 @@ kettu.on('network.ws.message', async ({ id, data }) => {
       .catch(() => {})
     return
   }
+
+  rememberDeliveryMeta(delivery.deliveryId, {
+    installationId: delivery.installationId,
+    repo: delivery.repo,
+    number: delivery.number,
+    commentId: delivery.commentId,
+  })
 
   const matched = matchEntriesWithRule(delivery)
   if (matched.length === 0) {
@@ -1713,6 +1761,7 @@ kettu.on('botChannel.reply', async (event) => {
   }
   if (!runtime.socketId || !runtime.connected) return
 
+  await ensureDeliveryMetaLoaded()
   const meta = event.deliveryId ? deliveryMeta.get(event.deliveryId) : undefined
   const threadMatch = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)$/.exec(event.threadId ?? '')
   const repo = meta?.repo ?? (threadMatch ? threadMatch[1] : '')
