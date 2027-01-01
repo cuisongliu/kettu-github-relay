@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.5 - 2027-01-01
+
+- **Replace accepted reaction on completion**: When adding the configured done reaction (e.g. `+1`), the relay server now removes this GitHub App bot's own previous accepted reaction (e.g. `eyes`) so only a single reaction remains.
+
 ## 0.8.4 - 2027-01-01
 
 - **Configurable accepted/done emoji reactions (server + plugin)**: Added `ALLOWED_REACTIONS` and `addAppReaction` on the relay server; added **On accept** (default `👀`) and **On done** (default `None`) selectors inside the sidebar console, suppressing ack-only text stubs (`收到`, `OK`, `Received`) when a done reaction is selected.

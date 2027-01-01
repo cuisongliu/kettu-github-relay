@@ -12,7 +12,7 @@ import {
   verifyGitHubSignature,
   verifySetupAuth,
 } from '../src/crypto.mjs'
-import { ALLOWED_REACTIONS, renderManifestCallbackHtml, renderManifestSetupHtml } from '../src/github.mjs'
+import { ALLOWED_REACTIONS, removeAppReaction, renderManifestCallbackHtml, renderManifestSetupHtml } from '../src/github.mjs'
 import { createRelayServer, resolvePrivateKeyPem } from '../src/index.mjs'
 import { RelayStore } from '../src/store.mjs'
 import {
@@ -486,4 +486,53 @@ test('ALLOWED_REACTIONS permits standard GitHub reactions and rejects invalid na
   }
   assert.equal(ALLOWED_REACTIONS.has('bogus'), false)
   assert.equal(ALLOWED_REACTIONS.has(''), false)
+})
+
+test('removeAppReaction deletes only this app bot matching reaction', async () => {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const privateKeyPem = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
+  const deleted = []
+  const http = await import('node:http')
+  const mockGh = http.createServer((req, res) => {
+    if (req.method === 'POST' && req.url?.includes('/access_tokens')) {
+      res.writeHead(201, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ token: 'ghs_test', expires_at: new Date(Date.now() + 3600_000).toISOString() }))
+      return
+    }
+    if (req.method === 'GET' && req.url?.includes('/reactions')) {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify([
+        { id: 101, content: 'eyes', user: { login: 'kettu-bot-for-github[bot]', type: 'Bot' } },
+        { id: 102, content: 'eyes', user: { login: 'alice', type: 'User' } },
+        { id: 103, content: '+1', user: { login: 'kettu-bot-for-github[bot]', type: 'Bot' } },
+      ]))
+      return
+    }
+    if (req.method === 'DELETE') {
+      deleted.push(req.url)
+      res.writeHead(204)
+      res.end()
+      return
+    }
+    res.writeHead(404)
+    res.end()
+  })
+  await new Promise((resolve) => mockGh.listen(0, '127.0.0.1', resolve))
+  const port = mockGh.address().port
+  try {
+    await removeAppReaction({
+      appId: '123',
+      privateKeyPem,
+      installationId: 456,
+      repo: 'sealos-apps/manta',
+      number: 100,
+      commentId: 789,
+      content: 'eyes',
+      appSlug: 'kettu-bot-for-github',
+      apiBase: `http://127.0.0.1:${port}`,
+    })
+    assert.deepEqual(deleted, ['/repos/sealos-apps/manta/issues/comments/789/reactions/101'])
+  } finally {
+    await new Promise((resolve) => mockGh.close(resolve))
+  }
 })
