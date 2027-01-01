@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.8 - 2027-01-01
+
+- Seamless reload/upgrade recovery with zero new permissions: persists known_connections, auto-restores active Bots verified via bots.list, reconnects the WebSocket on reload/console open/reply, prunes disabled connections, and avoids resurrecting connections stopped in the current session.
+
 ## 0.8.7 - 2027-01-01
 
 - **Per-Bot multi-label filter (OR / AND)**: Added a label filter bar inside the sidebar **GitHub** console so each Bot can filter by multiple GitHub labels in either **Any (OR)** or **All (AND)** mode.
