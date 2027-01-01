@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Per-rule `other` username allowlist (`allowedUsers`)**: checking `other` reveals an optional inline GitHub login allowlist (e.g. `alice, bob`, strips `@`, case-insensitive, empty = any `other` user) enforced on both trigger rules and write-action directives.
 - **Removed obsolete `settings.get` calls**: dropped the 6 unused `settings.get` reads and `settings.changed` listener from `main.js` (all settings now live in per-Bot `storage`), eliminating noisy `Host call "settings.get" failed` error logs on reload.
 
 - **Prow-style label prefix (`labelPrefix`, zero server changes)**: `label` and `unlabel` rules now support an optional `labelPrefix` (normalizes trailing `/` and skips double-prefixing, e.g. `/kind bug` → `kind/bug`, `/kind kind/bug` → `kind/bug`). Added a **Prow prefixes** quick-insert preset (`kind/`, `priority/`, `area/` add/remove rules) that coexists cleanly with unprefixed `/label` rules.

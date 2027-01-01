@@ -96,7 +96,7 @@ const MAX_PERSISTED_DELIVERY_META = 200
  * }} StoredAuth
  *
  * @typedef {'none' | 'assign' | 'unassign' | 'label' | 'unlabel'} BotRuleAction
- * @typedef {{ command: string; prompt: string; repos: string[] | null; action?: BotRuleAction; roles?: string[] | null; labelPrefix?: string }} BotCommandRule
+ * @typedef {{ command: string; prompt: string; repos: string[] | null; action?: BotRuleAction; roles?: string[] | null; labelPrefix?: string; allowedUsers?: string[] }} BotCommandRule
  * @typedef {{ labels: string[]; mode: 'or' | 'and' }} BotLabelFilter
  * @typedef {{
  *   events: string[]
@@ -926,6 +926,39 @@ function applyLabelPrefix(label, prefix) {
   return `${prefix}${clean}`
 }
 
+/** @param {unknown} raw @returns {string[]} */
+function normalizeAllowedUsers(raw) {
+  const items = Array.isArray(raw) ? raw.map((v) => String(v)) : String(raw ?? '').split(/[,，;\s]+/)
+  const out = []
+  const seen = new Set()
+  for (const item of items) {
+    const cleaned = item.trim().replace(/^@+/, '')
+    if (!cleaned || !ISSUE_OP_LOGIN_RE.test(cleaned)) continue
+    const lower = cleaned.toLowerCase()
+    if (seen.has(lower)) continue
+    seen.add(lower)
+    out.push(cleaned)
+    if (out.length >= 50) break
+  }
+  return out
+}
+
+/**
+ * Checks whether a GitHub sender (`effectiveRole` + `authorLogin`) satisfies a rule's role & `other` user allowlist.
+ * @param {string[] | null | undefined} roles
+ * @param {string[] | null | undefined} allowedUsers
+ * @param {string} effectiveRole
+ * @param {string} authorLogin
+ */
+function isUserAllowedByRule(roles, allowedUsers, effectiveRole, authorLogin) {
+  if (Array.isArray(roles) && !roles.includes(effectiveRole)) return false
+  if (effectiveRole === 'other' && Array.isArray(allowedUsers) && allowedUsers.length > 0) {
+    const login = String(authorLogin ?? '').trim().replace(/^@+/, '').toLowerCase()
+    return Boolean(login) && allowedUsers.some((u) => u.toLowerCase() === login)
+  }
+  return true
+}
+
 /** @param {unknown} raw @returns {BotCommandRule[]} */
 function normalizeCommandRules(raw) {
   if (!Array.isArray(raw)) return []
@@ -952,11 +985,13 @@ function normalizeCommandRules(raw) {
       : action !== 'none'
         ? [...DEFAULT_ISSUE_OPS_ALLOWED_ROLES]
         : null
+    const allowedUsers = normalizeAllowedUsers(item.allowedUsers)
     /** @type {BotCommandRule} */
     const rule = { command, prompt, repos: repos && repos.length > 0 ? repos : null }
     if (action !== 'none') rule.action = action
     if (roles !== null) rule.roles = roles
     if (labelPrefix) rule.labelPrefix = labelPrefix
+    if (allowedUsers.length > 0 && (!roles || roles.includes('other'))) rule.allowedUsers = allowedUsers
     out.push(rule)
     if (out.length >= MAX_COMMAND_RULES) break
   }
@@ -1448,7 +1483,7 @@ function escapeRegExp(text) {
  * @param {string} rawText
  * @param {string} authorLogin
  * @param {string} effectiveRole
- * @param {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[]; labelPrefix?: string }>} bindings
+ * @param {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[]; labelPrefix?: string; allowedUsers?: string[] }>} bindings
  */
 function parseIssueOpsFromBindings(rawText, authorLogin, effectiveRole, bindings) {
   const addAssignees = /** @type {string[]} */ ([])
@@ -1457,14 +1492,15 @@ function parseIssueOpsFromBindings(rawText, authorLogin, effectiveRole, bindings
   const removeLabels = /** @type {string[]} */ ([])
   const deniedKinds = /** @type {string[]} */ ([])
 
-  /** @type {Map<string, Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; roles: string[]; labelPrefix: string }>>} */
+  /** @type {Map<string, Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; roles: string[]; labelPrefix: string; allowedUsers: string[] }>>} */
   const aliasMap = new Map()
   for (const b of bindings) {
     const labelPrefix = b.labelPrefix ? normalizeLabelPrefix(b.labelPrefix) : ''
+    const allowedUsers = Array.isArray(b.allowedUsers) ? b.allowedUsers : []
     for (const c of b.aliases) {
       const k = c.toLowerCase()
       const list = aliasMap.get(k) || []
-      list.push({ action: b.action, roles: b.roles, labelPrefix })
+      list.push({ action: b.action, roles: b.roles, labelPrefix, allowedUsers })
       aliasMap.set(k, list)
     }
   }
@@ -1519,7 +1555,7 @@ function parseIssueOpsFromBindings(rawText, authorLogin, effectiveRole, bindings
         const args = tokenizeArgs(m[2] ?? '')
         if (candidates.length === 0) continue
         sawAnyMatchedCmd = true
-        const allowed = candidates.find((c) => c.roles.includes(effectiveRole))
+        const allowed = candidates.find((c) => isUserAllowedByRule(c.roles, c.allowedUsers, effectiveRole, authorLogin))
         if (!allowed) {
           const kind = candidates[0].action
           if (!deniedKinds.includes(kind)) deniedKinds.push(kind)
@@ -1565,11 +1601,11 @@ function parseIssueOpsFromBindings(rawText, authorLogin, effectiveRole, bindings
  * Collects explicit write-action rule bindings for this delivery from active Bot rules.
  * Falls back to legacy `issue_ops_config` ONLY if that key was explicitly persisted and no Bot defines action rules.
  * @param {DeliveryEnvelope} delivery
- * @returns {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[]; labelPrefix?: string }>}
+ * @returns {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[]; labelPrefix?: string; allowedUsers?: string[] }>}
  */
 function collectIssueOpsBindings(delivery) {
   const wantRepo = delivery.repo.toLowerCase()
-  /** @type {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[]; labelPrefix?: string }>} */
+  /** @type {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[]; labelPrefix?: string; allowedUsers?: string[] }>} */
   const bindings = []
   let hasAnyExplicitActionRule = false
 
@@ -1588,7 +1624,14 @@ function collectIssueOpsBindings(delivery) {
       if (aliases.length === 0) continue
       const roles = Array.isArray(rule.roles) ? rule.roles : [...DEFAULT_ISSUE_OPS_ALLOWED_ROLES]
       const labelPrefix = act === 'label' || act === 'unlabel' ? normalizeLabelPrefix(rule.labelPrefix) : ''
-      bindings.push({ action: act, aliases, roles, ...(labelPrefix ? { labelPrefix } : {}) })
+      const allowedUsers = Array.isArray(rule.allowedUsers) ? rule.allowedUsers : []
+      bindings.push({
+        action: act,
+        aliases,
+        roles,
+        ...(labelPrefix ? { labelPrefix } : {}),
+        ...(allowedUsers.length > 0 ? { allowedUsers } : {}),
+      })
     }
   }
 
@@ -1665,7 +1708,7 @@ function matchEntriesWithRule(delivery) {
   for (const entry of all) {
     const matchedRules = entry.rules.filter((rule) => {
       if (rule.action && rule.action !== 'none') return false
-      if (Array.isArray(rule.roles) && !rule.roles.includes(effectiveRole)) return false
+      if (!isUserAllowedByRule(rule.roles, rule.allowedUsers, effectiveRole, delivery.authorLogin)) return false
       if (!matchesTrigger(delivery.summary, delivery.title, rule.command)) return false
       if (Array.isArray(rule.repos) && rule.repos.length > 0) {
         return rule.repos.some((r) => r.toLowerCase() === wantRepo)

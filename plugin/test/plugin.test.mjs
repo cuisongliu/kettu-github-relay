@@ -41,6 +41,7 @@ test('manifest cleanly separates plugin install from console (Plan A)', () => {
   assert.match(uiHtml, /data-rule-preset="recommended"/, 'quick-insert preset button should live inside the Bot command box')
   assert.match(uiHtml, /data-rule-preset="prow_prefix"/, 'Prow label prefix preset button should live inside the Bot command box')
   assert.match(uiHtml, /data-rule-prefix/, 'optional labelPrefix input should render on label/unlabel rules')
+  assert.match(uiHtml, /data-rule-users/, 'optional allowedUsers input should render when other role is checked')
   assert.match(uiHtml, /btn-toggle-events/, 'collapsible per-Bot events & debounce box should exist inside the Bot card')
   const saveBlockMatch = uiHtml.match(/if \(btnSaveTrig\) \{[\s\S]*?\n\s{8}\}/)
   assert.ok(saveBlockMatch, 'btnSaveTrig handler must exist')
@@ -1748,6 +1749,101 @@ test('Prow labelPrefix prepends kind/priority/area without double-prefixing and 
   assert.ok(opsFrame, 'should dispatch prefixed label ops after reload')
   assert.deepEqual(opsFrame.ops.addLabels, ['raw-tag', 'kind/bug', 'priority/p0', 'area/ui'])
   assert.deepEqual(opsFrame.ops.removeLabels, ['kind/stale'])
+
+  await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
+})
+
+test('per-rule other username allowlist restricts both write ops and dispatch rules', async () => {
+  let socketId = ''
+  const sentFrames = []
+  const plugin = loadPlugin(PLUGIN_DIR, {
+    storage: AUTH_STORAGE,
+    credentials: { 'conn-bug': { trigger: '/bug' } },
+    botsList: () => ({
+      bots: [{ id: 'bot-bug', handle: 'bug', name: '你来找Bug', paused: false, isDefault: true, replyMode: 'summary', scope: [] }],
+      defaultBotId: 'bot-bug',
+      roles: true,
+    }),
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        ok: true,
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketId = socket.id
+    },
+    wsSend: (frame) => sentFrames.push(JSON.parse(frame.data)),
+  })
+
+  await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_BUG })
+  await plugin.emit('network.ws.open', { id: socketId })
+
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotTrigger',
+      connectionId: 'conn-bug',
+      requireTrigger: true,
+      rules: [
+        { command: '/bug', prompt: 'Check logs', repos: null, roles: ['owner', 'maintainer', 'other'], allowedUsers: ['@Alice', 'bob'] },
+        { command: '/label', prompt: '', repos: null, action: 'label', roles: ['owner', 'maintainer', 'other'], allowedUsers: ['alice'] },
+      ],
+    },
+  })
+
+  const saved = plugin.storage.get('bot_command_rules')?.['conn-bug']
+  assert.deepEqual(saved.find((r) => r.command === '/bug').allowedUsers, ['Alice', 'bob'])
+
+  const base = {
+    type: 'delivery',
+    event: 'issue_comment',
+    action: 'created',
+    installationId: 199869985,
+    repo: 'sealos-apps/manta',
+    number: 140,
+    title: 'Allowlist test',
+    state: 'open',
+    labels: [],
+    commentId: 700,
+    authorRole: 'other',
+    fromBot: false,
+    mentionHandle: null,
+    url: 'https://github.com/sealos-apps/manta/issues/140#issuecomment-700',
+    createdAt: '2027-01-01T00:00:00Z',
+  }
+
+  // Stranger is blocked from both /bug and /label
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'al-stranger', authorId: '888', authorLogin: 'stranger', summary: '/label p0 /bug nope' }),
+  })
+  assert.equal(sentFrames.some((f) => f.type === 'issue_ops' && f.deliveryId === 'al-stranger'), false)
+  assert.equal(plugin.inbounds.some((m) => m.deliveryId === 'al-stranger'), false)
+
+  // Bob can run /bug, NOT /label
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'al-bob', authorId: '889', authorLogin: 'bob', summary: '/label p0 /bug help' }),
+  })
+  assert.equal(sentFrames.some((f) => f.type === 'issue_ops' && f.deliveryId === 'al-bob'), false)
+  assert.equal(plugin.inbounds.some((m) => m.deliveryId === 'al-bob'), true)
+
+  // Alice (case-insensitive) can run BOTH /label and /bug
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'al-alice', authorId: '890', authorLogin: 'alice', summary: '/label p0 /bug help' }),
+  })
+  const aliceOps = sentFrames.find((f) => f.type === 'issue_ops' && f.deliveryId === 'al-alice')
+  assert.ok(aliceOps)
+  assert.deepEqual(aliceOps.ops.addLabels, ['p0'])
+  assert.equal(plugin.inbounds.some((m) => m.deliveryId === 'al-alice'), true)
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
 })

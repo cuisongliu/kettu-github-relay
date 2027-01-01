@@ -273,6 +273,18 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 11px;
     }
+    .rule-users-input {
+      min-width: 190px;
+      max-width: 280px;
+      flex: 1;
+      padding: 2px 9px;
+      border: 1px solid var(--warning, #d97706);
+      border-radius: 999px;
+      background: var(--bg-surface, #fff);
+      color: var(--text-primary, #18181b);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+    }
     .rule-preset-bar {
       display: flex;
       align-items: center;
@@ -826,6 +838,7 @@
             action,
             roles,
             labelPrefix: typeof r.labelPrefix === 'string' ? r.labelPrefix : '',
+            allowedUsersText: Array.isArray(r.allowedUsers) ? r.allowedUsers.join(', ') : '',
           }
         })
       }
@@ -1088,6 +1101,7 @@
                     ${ruleAction === 'label' || ruleAction === 'unlabel' ? `<input class="rule-prefix-input" type="text" data-rule-prefix="${idx}" maxlength="30" placeholder="${t('前缀如 kind/', 'Prefix kind/')}" value="${esc(r.labelPrefix || '')}" title="${t('留空则不加前缀；填 kind/ 时 /kind bug 自动拼成 kind/bug', 'Optional prefix prepended to labels')}" />` : ''}
                     <button class="rule-scope-btn ${ruleRepos ? 'scoped' : ''}" type="button" data-rule-scope-toggle="${idx}">${esc(scopeBtnLabel)} ${isOpen ? '▴' : '▾'}</button>
                     ${rolePillsHtml}
+                    ${activeRoles.includes('other') ? `<input class="rule-users-input" type="text" data-rule-users="${idx}" maxlength="300" placeholder="${t('限制用户名如 alice, bob（留空不限）', 'Allowlist e.g. alice, bob (empty=all)')}" value="${esc(r.allowedUsersText || '')}" title="${t('勾选 other 后可填入允许使用的 GitHub 用户名（逗号或空格分隔，自动去 @）；留空则所有 other 用户均可用', 'Optional GitHub login allowlist when other is checked; leave empty for any other user')}" />` : ''}
                     ${ruleRepos ? `<span class="trigger-hint">${esc(ruleRepos.slice(0, 2).join(', '))}${ruleRepos.length > 2 ? ` +${ruleRepos.length - 2}` : ''}</span>` : ''}
                   </div>
                   ${drawerHtml}
@@ -1505,6 +1519,17 @@
             rulesDraft[idx].roles = ['owner', 'maintainer', 'other'].filter((r) => nextSet.has(r))
             triggerDirty = true
             triggerBanner = ''
+            if (roleId === 'other') render()
+            else if (btnSaveTrig) btnSaveTrig.disabled = false
+          }
+        })
+        document.querySelectorAll('input[data-rule-users]').forEach((el) => {
+          el.oninput = (e) => {
+            const idx = Number(el.getAttribute('data-rule-users'))
+            if (!rulesDraft || !rulesDraft[idx]) return
+            rulesDraft[idx].allowedUsersText = e.target.value
+            triggerDirty = true
+            triggerBanner = ''
             if (btnSaveTrig) btnSaveTrig.disabled = false
           }
         })
@@ -1587,6 +1612,13 @@
                   item.labelPrefix = String(r.labelPrefix).trim()
                 }
                 if (Array.isArray(r.roles)) item.roles = [...r.roles]
+                const allowOther = !Array.isArray(r.roles) || r.roles.includes('other')
+                if (allowOther && String(r.allowedUsersText || '').trim()) {
+                  item.allowedUsers = String(r.allowedUsersText)
+                    .split(/[,，;\s]+/)
+                    .map((u) => u.trim().replace(/^@+/, ''))
+                    .filter(Boolean)
+                }
                 return item
               })
               .filter((r) => r.command.length > 0)
