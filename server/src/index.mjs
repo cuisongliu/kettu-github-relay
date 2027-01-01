@@ -1,3 +1,4 @@
+import fs from 'node:fs'
 import http from 'node:http'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -28,6 +29,31 @@ import { RelayHub, RelayStore } from './store.mjs'
 const MAX_HTTP_BODY_BYTES = 2 * 1024 * 1024
 const MAX_WS_PAYLOAD_BYTES = 256 * 1024
 
+/**
+ * Loads the GitHub App private key PEM from one of:
+ * 1. `GITHUB_APP_PRIVATE_KEY_FILE` (recommended for K8s / Sealos mounted Secret/ConfigMap files)
+ * 2. `GITHUB_APP_PRIVATE_KEY_B64` (single-line Base64 encoded PEM)
+ * 3. `GITHUB_APP_PRIVATE_KEY` (raw PEM or `\n`-escaped single-line PEM)
+ * @param {NodeJS.ProcessEnv} env
+ */
+export function resolvePrivateKeyPem(env) {
+  const keyFile = String(env.GITHUB_APP_PRIVATE_KEY_FILE || '').trim()
+  if (keyFile) {
+    try {
+      return fs.readFileSync(keyFile, 'utf8')
+    } catch (err) {
+      throw new Error(
+        `Failed to read GITHUB_APP_PRIVATE_KEY_FILE "${keyFile}": ${err instanceof Error ? err.message : String(err)}`,
+      )
+    }
+  }
+  const keyB64 = String(env.GITHUB_APP_PRIVATE_KEY_B64 || '').trim()
+  if (keyB64) {
+    return Buffer.from(keyB64, 'base64').toString('utf8')
+  }
+  return String(env.GITHUB_APP_PRIVATE_KEY || '')
+}
+
 function readConfig(env = process.env) {
   return {
     port: Number(env.PORT || 8080),
@@ -36,7 +62,7 @@ function readConfig(env = process.env) {
     publicOrigin: String(env.PUBLIC_URL || '').trim().replace(/\/+$/, ''),
     relayAuthToken: String(env.RELAY_AUTH_TOKEN || '').trim(),
     appId: String(env.GITHUB_APP_ID || '').trim(),
-    privateKeyPem: String(env.GITHUB_APP_PRIVATE_KEY || ''),
+    privateKeyPem: resolvePrivateKeyPem(env),
     webhookSecret: String(env.GITHUB_WEBHOOK_SECRET || '').trim(),
     clientId: String(env.GITHUB_APP_CLIENT_ID || '').trim(),
     clientSecret: String(env.GITHUB_APP_CLIENT_SECRET || '').trim(),

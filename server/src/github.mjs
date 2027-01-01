@@ -151,7 +151,10 @@ export function renderManifestCallbackHtml(appData) {
     <pre>APP_SLUG=${slug}
 GITHUB_APP_ID=${id}
 GITHUB_WEBHOOK_SECRET=&lt;粘贴下方 Webhook Secret&gt;
-GITHUB_APP_PRIVATE_KEY=&lt;直接粘贴下方 PEM，换行可用 \\n 代替&gt;</pre>
+# 私钥三选一（推荐挂载文件）：
+GITHUB_APP_PRIVATE_KEY_FILE=/etc/secrets/github-app.pem
+# 或 GITHUB_APP_PRIVATE_KEY_B64=&lt;单行 Base64&gt;
+# 或 GITHUB_APP_PRIVATE_KEY=&lt;PEM，换行可用 \\n 代替&gt;</pre>
     ${hasSecret ? `<h3>Webhook Secret</h3><textarea readonly>${escapeHtml(appData.webhook_secret ?? '')}</textarea>` : ''}
     ${hasPem ? `<h3>Private Key (PEM — 直接可用，无需转格式)</h3><textarea readonly>${escapeHtml(appData.pem ?? '')}</textarea>` : ''}
     ${installUrl ? `<p style="margin-top:20px"><a href="${escapeHtml(installUrl)}">下一步：安装 GitHub App 到目标仓库 →</a></p>` : ''}

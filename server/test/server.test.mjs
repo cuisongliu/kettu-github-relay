@@ -13,7 +13,7 @@ import {
   verifySetupAuth,
 } from '../src/crypto.mjs'
 import { renderManifestCallbackHtml, renderManifestSetupHtml } from '../src/github.mjs'
-import { createRelayServer } from '../src/index.mjs'
+import { createRelayServer, resolvePrivateKeyPem } from '../src/index.mjs'
 import { RelayStore } from '../src/store.mjs'
 import {
   botMatchesDelivery,
@@ -450,5 +450,27 @@ test('GitHub OAuth login enforces multi-tenant repo isolation, WS spoofing defen
   } finally {
     await app.close()
     await new Promise((resolve) => mockGh.close(resolve))
+  }
+})
+
+test('resolvePrivateKeyPem supports file mount, base64 env, raw env, and reports missing file clearly', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kettu-pem-test-'))
+  try {
+    const sample = '-----BEGIN RSA PRIVATE KEY-----\nTEST\n-----END RSA PRIVATE KEY-----\n'
+    const pemPath = path.join(dir, 'github-app.pem')
+    fs.writeFileSync(pemPath, sample, 'utf8')
+
+    assert.equal(resolvePrivateKeyPem({ GITHUB_APP_PRIVATE_KEY_FILE: pemPath }), sample)
+    assert.equal(
+      resolvePrivateKeyPem({ GITHUB_APP_PRIVATE_KEY_B64: Buffer.from(sample).toString('base64') }),
+      sample,
+    )
+    assert.equal(resolvePrivateKeyPem({ GITHUB_APP_PRIVATE_KEY: sample }), sample)
+    assert.throws(
+      () => resolvePrivateKeyPem({ GITHUB_APP_PRIVATE_KEY_FILE: path.join(dir, 'missing.pem') }),
+      /GITHUB_APP_PRIVATE_KEY_FILE/,
+    )
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
   }
 })

@@ -24,7 +24,7 @@ Tracks development plan in [Issue #1](https://github.com/cuisongliu/kettu-github
      - `PUBLIC_URL`: your Sealos public HTTPS URL (no trailing slash)
      - *(China region tip)* If your Pod needs a proxy to reach `api.github.com`, set `GITHUB_API_BASE` or `HTTPS_PROXY` + `NODE_USE_ENV_PROXY=1`.
 3. Open `https://<your-sealos-domain>/setup` in your browser (HTTP Basic Auth: any username such as `admin`, password = `RELAY_AUTH_TOKEN`). Optionally enter an organization name and toggle `public` to create the GitHub App in one click (Manifest flow).
-4. Copy `APP_SLUG`, `GITHUB_APP_ID`, `GITHUB_WEBHOOK_SECRET`, and `GITHUB_APP_PRIVATE_KEY` (paste raw PKCS#1 PEM directly; `\n` escapes supported) into Sealos env vars and restart the app.
+4. Copy `APP_SLUG`, `GITHUB_APP_ID`, `GITHUB_WEBHOOK_SECRET`, and the private key (supports **mounted file** `GITHUB_APP_PRIVATE_KEY_FILE=/etc/secrets/github-app.pem`, single-line Base64 `GITHUB_APP_PRIVATE_KEY_B64`, or `GITHUB_APP_PRIVATE_KEY` with `\n` escapes; PKCS#1 and PKCS#8 both work natively) into Sealos and restart the app.
 5. Install the GitHub App onto your target repositories.
 
 ## Local tests
