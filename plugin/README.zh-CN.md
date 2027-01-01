@@ -2,9 +2,16 @@
 
 **纯安装零打扰、零手填地址/Token、按 Bot 独立选仓**，并完整保留 Kettu 原生「谁能叫它」与「智能体和模型」设置。
 
+## 安装方式
+
+1. 克隆仓库：`git clone https://github.com/cuisongliu/kettu-github-relay.git`
+2. 在 Kettu 打开 **Marketplace（市场）› Add（添加）› From a folder or file…**，选择本 **`plugin/`** 子目录（不要选仓库根目录）。
+3. 核对权限（`bots.bridge`、`network:regokokhxkvd.usw-1.sealos.app`、`system.open`）后点 **Install**。
+4. 后续更新：`git pull` 后在插件菜单点 **Reload** 即可（登录态与选仓记录会保留）。
+
 ## 使用步骤
 
-1. **安装插件**：安装本身只加载元数据与权限，不会弹窗登录，也不会主动联网。
+1. **纯安装**：安装本身只加载元数据与权限，不会弹窗登录，也不会主动联网。
 2. **登录一次 GitHub**：打开 Kettu 左侧栏 **「GitHub」** 页面（或命令面板搜 **「打开 GitHub 中转控制台」**），点一次 **「用 GitHub 登录」**。
 3. **加入 Bot 渠道**：在任意 Bot 的 **设置 › 外部渠道 › + 连接 GitHub** 添加渠道（保留「谁能叫它」和「智能体和模型」）。
 4. **按 Bot 独立选仓**：回到左侧栏 **「GitHub」** 页面切换不同 Bot（如 `@plugin`、`@bug`），分别勾选并保存各自监听的仓库。每个 Bot 的外部渠道行会实时回显各自在线状态与仓库范围。

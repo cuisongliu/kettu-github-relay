@@ -14,24 +14,44 @@ Tracks the development plan in [Issue #1](https://github.com/cuisongliu/kettu-gi
 - **Native Kettu Bot controls preserved**: Uses `botChannels[].connection` so Kettu keeps **Who may ask (roles)** and **Agent & model** overrides per Bot, while `bots.channelStatus` shows live online status and each Bot's active repo scope right inside the channel row.
 - **Multi-tenant safe**: Any GitHub user can sign in; the server verifies `/user/installations` and strictly isolates `/v1/state`, WebSocket deliveries, and replies to each user's authorized repositories.
 
+## How to install the plugin
+
+Because this repository is a monorepo (`plugin/` + `server/`), make sure to install the **`plugin/` subdirectory** (not the repository root):
+
+### Option 1: Install from a local folder (recommended)
+
+1. Clone this repository:
+   ```bash
+   git clone https://github.com/cuisongliu/kettu-github-relay.git
+   ```
+2. In Kettu, open **Marketplace › Add › From a folder or file…** and select `kettu-github-relay/plugin`.
+3. Review the permissions (`bots.bridge`, `network:regokokhxkvd.usw-1.sealos.app`, `system.open`) and click **Install**.
+4. Installing the plugin is completely passive — it does **not** prompt for login or make network requests during installation.
+
+> **Updating later**: Run `git pull` inside the clone, then open the plugin's menu in Kettu and click **Reload**. Settings, secrets, and local storage are preserved. (Local folder installs do not auto-update.)
+
+### Option 2: Let a Kettu Agent install it
+
+In any Kettu chat with local folder access, share the path to `kettu-github-relay/plugin` and ask the agent to install it (`install_extension`). You will confirm the permission card once.
+
+> **Note**: Until published to the Kettu Marketplace, install from the cloned `plugin/` folder above.
+
 ## How to use in Kettu
 
-1. **Install the plugin**
-   - Install `plugin/` in Kettu (local folder or Marketplace package). No login or URL configuration happens during installation.
-2. **Sign in once with GitHub**
+1. **Sign in once with GitHub**
    - Open the **GitHub** page in Kettu's left sidebar (or run **Open GitHub Relay Console** from Search / Command Palette).
    - Click **Sign in with GitHub** and complete authorization in your browser.
    - To add/remove authorized organizations or repositories on GitHub, click **Manage on GitHub**.
-3. **Add GitHub to one or more Bots**
+2. **Add GitHub to one or more Bots**
    - Open any Bot's **Settings › External Channels › + Connect GitHub**.
    - Optionally enter a short **Connection note** (e.g. `Frontend`) — Kettu requires at least 1 static field on `connection` channels. No URL, Token, or manual repo typing is needed here.
    - Configure **Who may ask** (`owner` / `maintainer` / `other`) and **Agent & model** as needed, then click **Save**.
-4. **Pick different repositories per Bot**
+3. **Pick different repositories per Bot**
    - Return to the sidebar **GitHub** page.
    - Click a Bot pill (`@plugin`, `@bug`, …), check only the orgs/repos that Bot should watch, and click **Save @handle**.
    - Each Bot's channel row immediately updates its live status and scope (`@login · owner/repo`, `all N repos`, or `paused`).
    - To pause one Bot without disconnecting it, uncheck all repos for that Bot and save — it is omitted from the server subscription until re-enabled.
-5. **Triggering & replying**
+4. **Triggering & replying**
    - Default events: `issues`, `issue_comment`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `check_run`, `workflow_run` (customizable in plugin Settings › **Events**).
    - Mention `@handle` in an Issue/PR comment to target a specific Bot; otherwise events route to every Bot subscribed to that repository.
    - When accepted, the GitHub App reacts with 👀 (`eyes`) and posts replies as `<app>[bot]`.
