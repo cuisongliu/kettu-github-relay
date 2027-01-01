@@ -34,7 +34,7 @@ const mainPath = 'plugin/sh.kettu/main.js'
 const mainSrc = fs.readFileSync(mainPath, 'utf8')
 fs.writeFileSync(
   mainPath,
-  mainSrc.replace(/GitHub Relay Bot plugin \(v[0-9A-Za-z.-]+\):/, `GitHub Relay Bot plugin (v${version}):`),
+  mainSrc.replace(/GitHub (?:Relay|Live) Bot plugin \(v[0-9A-Za-z.-]+\):/, `GitHub Live Bot plugin (v${version}):`),
 )
 
 const zhPath = 'plugin/CHANGELOG.zh-CN.md'
@@ -55,5 +55,5 @@ echo "已更新版本至 v${VERSION}（plugin.json、main.js、CHANGELOG.zh-CN.m
 echo "接下来可执行："
 echo "  git add plugin/plugin.json plugin/sh.kettu/main.js plugin/CHANGELOG.zh-CN.md plugin/CHANGELOG.md"
 echo "  git commit -m \"chore(release): v${VERSION}\""
-echo "  git tag -a v${VERSION} -m \"GitHub Relay Bot v${VERSION}\""
+echo "  git tag -a v${VERSION} -m \"GitHub Live Bot v${VERSION}\""
 echo "  git push origin main --tags"

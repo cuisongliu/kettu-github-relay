@@ -63,7 +63,7 @@ jobs:
           const mainSrc = fs.readFileSync(mainPath, 'utf8')
           fs.writeFileSync(
             mainPath,
-            mainSrc.replace(/GitHub Relay Bot plugin \(v[0-9A-Za-z.-]+\):/, `GitHub Relay Bot plugin (v${version}):`),
+            mainSrc.replace(/GitHub (?:Relay|Live) Bot plugin \(v[0-9A-Za-z.-]+\):/, `GitHub Live Bot plugin (v${version}):`),
           )
 
           // 3. plugin/CHANGELOG.zh-CN.md
@@ -89,7 +89,7 @@ jobs:
             git push origin HEAD:main
           fi
           if ! git rev-parse "v${NEXT_VERSION}" >/dev/null 2>&1; then
-            git tag -a "v${NEXT_VERSION}" -m "GitHub Relay Bot v${NEXT_VERSION}"
+            git tag -a "v${NEXT_VERSION}" -m "GitHub Live Bot v${NEXT_VERSION}"
             git push origin "v${NEXT_VERSION}"
           fi
 
@@ -154,7 +154,7 @@ jobs:
             '',
             '- **直接发链接给 Kettu Agent 安装最新版**：',
             '  ```text',
-            '  请安装最新版本 GitHub Relay Bot 插件：https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin',
+            '  请安装最新版本 GitHub 实时助手 插件：https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin',
             '  ```',
             '- **下载 `.zip` 手动导入**：下载下方 `github-relay-bot.zip`，在 Kettu **Marketplace › Add › From a folder or file…** 直接选中安装。',
           ].join('\n'))
@@ -179,12 +179,12 @@ jobs:
               "${OUT_DIR}/${{ steps.pkg.outputs.zip_latest }}" \
               "${OUT_DIR}/SHA256SUMS.txt" \
               --clobber
-            gh release edit "${TAG}" --title "GitHub Relay Bot ${TAG}" --notes-file "${OUT_DIR}/NOTES.md"
+            gh release edit "${TAG}" --title "GitHub Live Bot ${TAG}" --notes-file "${OUT_DIR}/NOTES.md"
           else
             gh release create "${TAG}" \
               "${OUT_DIR}/${{ steps.pkg.outputs.zip_versioned }}" \
               "${OUT_DIR}/${{ steps.pkg.outputs.zip_latest }}" \
               "${OUT_DIR}/SHA256SUMS.txt" \
-              --title "GitHub Relay Bot ${TAG}" \
+              --title "GitHub Live Bot ${TAG}" \
               --notes-file "${OUT_DIR}/NOTES.md"
           fi

@@ -8,7 +8,7 @@
 
 ## 核心特性（v0.8.0）
 
-![GitHub 自建中转 Bot 概览](plugin/.kettu/screenshots/overview.png)
+![GitHub 实时助手概览](plugin/.kettu/screenshots/overview.png)
 
 - **纯安装零打扰**：安装插件时只是安装插件——插件详情页不再塞登录/状态大卡片，加载时零网络请求。
 - **侧边栏独立控制台（`sidebar.page`）+ 命令面板入口（`open-console`）**：只需用 GitHub 登录一次（零手填地址、零手填 Token），即可浏览已开放的组织/仓库并查看最近 Webhook 投递记录。
@@ -23,7 +23,7 @@
 在任意 Kettu 对话里直接复制发送下面这句话，即可自动安装最新版本：
 
 ```text
-请安装最新版本 GitHub Relay Bot 插件：https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
+请安装最新版本 GitHub 实时助手 插件：https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
 ```
 
 ### 方式二：下载 Release `.zip` 安装包导入

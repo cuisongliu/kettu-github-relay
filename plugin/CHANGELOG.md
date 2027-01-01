@@ -5,6 +5,7 @@
 - **Per-Bot configurable trigger command**: Added optional `trigger` field to the Bot channel modal (e.g. `/bug`, `/kettu bug`, `!fix`; defaults to `/{{handle}}`) and updated `howToAsk` to `/{{handle}} <task>`, avoiding accidental `@user` pings on GitHub. Active triggers display in channel status rows and sidebar Bot pills.
 - **Require trigger command switch (`requireTrigger`)**: Added boolean setting in plugin Settings to drop deliveries without a matching command (ignores code blocks and URL paths).
 - **Server parser upgrade**: `server/src/protocol.mjs` now extracts `/kettu <handle>`, `/<handle>`, and `!<handle>` instead of `@handle`.
+- **Renamed plugin**: Updated localized display name to **GitHub Live Bot** / **GitHub 实时助手** and refreshed `overview.png` accordingly.
 
 ## 0.7.6 - 2027-01-01
 

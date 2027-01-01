@@ -8,7 +8,7 @@ Tracks the development plan in [Issue #1](https://github.com/cuisongliu/kettu-gi
 
 ## Highlights (v0.8.0)
 
-![GitHub Relay Bot Overview](plugin/.kettu/screenshots/overview.png)
+![GitHub Live Bot Overview](plugin/.kettu/screenshots/overview.png)
 
 - **Clean install**: Installing the plugin only installs the plugin — zero login cards on the plugin page and zero network calls on load.
 - **Sidebar console (`sidebar.page`) + Command palette action (`open-console`)**: Sign in once with GitHub OAuth (zero manual URL/Token entry), browse authorized orgs/repos, and inspect live webhook deliveries.
@@ -23,7 +23,7 @@ Tracks the development plan in [Issue #1](https://github.com/cuisongliu/kettu-gi
 Paste this line in any Kettu chat:
 
 ```text
-Install the latest GitHub Relay Bot plugin: https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
+Install the latest GitHub Live Bot plugin: https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
 ```
 
 ### Option 2: Download the `.zip` from Releases

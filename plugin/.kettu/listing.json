@@ -1,24 +1,24 @@
 {
   "language": "zh-CN",
-  "name": "GitHub 自建中转 Bot",
+  "name": "GitHub 实时助手",
   "description": "侧栏控制台、跨组织按 Bot 选仓与多选事件。",
   "tags": ["github", "bot", "webhook", "oauth", "sealos"],
   "screenshots": [".kettu/screenshots/overview.png"],
   "examples": {
     "zh-CN": [
-      "@bug 帮我排查这个 Issue 的报错原因",
+      "/bug 帮我排查这个 Issue 的报错原因",
       "在左侧栏切换 @bug 和 @plugin，分别跨组织勾选仓库",
       "在设置里多选监听事件，实时同步到中转服务"
     ],
     "en": [
-      "@bug investigate this GitHub Issue error",
+      "/bug investigate this GitHub Issue error",
       "Pick repositories across multiple orgs independently per Bot",
       "Choose which webhook events trigger your Bots with live sync"
     ]
   },
   "locales": {
     "en": {
-      "name": "GitHub Relay Bot",
+      "name": "GitHub Live Bot",
       "description": "Sidebar console, cross-org repos, multiselect events."
     }
   }
