@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Prow-style label prefix (`labelPrefix`, zero server changes)**: `label` and `unlabel` rules now support an optional `labelPrefix` (normalizes trailing `/` and skips double-prefixing, e.g. `/kind bug` → `kind/bug`, `/kind kind/bug` → `kind/bug`). Added a **Prow prefixes** quick-insert preset (`kind/`, `priority/`, `area/`, `triage/` add/remove rules) that coexists cleanly with unprefixed `/label` rules.
+- **Prow-style label prefix (`labelPrefix`, zero server changes)**: `label` and `unlabel` rules now support an optional `labelPrefix` (normalizes trailing `/` and skips double-prefixing, e.g. `/kind bug` → `kind/bug`, `/kind kind/bug` → `kind/bug`). Added a **Prow prefixes** quick-insert preset (`kind/`, `priority/`, `area/` add/remove rules) that coexists cleanly with unprefixed `/label` rules.
 
 - **Fixed "Commands only" checkbox failing to save**: `btnSaveTrig` reset `reqTriggerDraft = null` before reading it, forcing `requireTrigger: false` on every save. Now captures `nextReqTrigger` first, with a regression test.
 - **Moved all 6 event & debounce settings per Bot (plugin Settings is now empty)**: removed `events`, `ciActions`, `ciFailuresOnly`, `issueActions`, `prActions`, and `eventDedupSeconds` from `plugin.json` and added a collapsible **Events & debounce** panel inside each Bot card, persisted in `storage` (`bot_event_settings`, restored across reloads) and synced live per Bot via `hello.bots[i].events`.

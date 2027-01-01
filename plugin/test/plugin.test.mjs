@@ -1637,7 +1637,7 @@ test('per-Bot event settings, requireTrigger save, and unified quick-insert writ
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
 })
 
-test('Prow labelPrefix prepends kind/priority/area/triage without double-prefixing and coexists with raw /label', async () => {
+test('Prow labelPrefix prepends kind/priority/area without double-prefixing and coexists with raw /label', async () => {
   let socketId = ''
   const sentFrames = []
   const plugin = loadPlugin(PLUGIN_DIR, {
@@ -1681,7 +1681,6 @@ test('Prow labelPrefix prepends kind/priority/area/triage without double-prefixi
         { command: '/remove-kind', prompt: '', repos: null, action: 'unlabel', labelPrefix: 'kind/', roles: ['owner', 'maintainer'] },
         { command: '/priority', prompt: '', repos: null, action: 'label', labelPrefix: 'priority/', roles: ['owner', 'maintainer'] },
         { command: '/area', prompt: '', repos: null, action: 'label', labelPrefix: 'area/', roles: ['owner', 'maintainer'] },
-        { command: '/triage', prompt: '', repos: null, action: 'label', labelPrefix: 'triage/', roles: ['owner', 'maintainer'] },
       ],
     },
   })
@@ -1736,7 +1735,7 @@ test('Prow labelPrefix prepends kind/priority/area/triage without double-prefixi
       authorRole: 'owner',
       fromBot: false,
       mentionHandle: null,
-      summary: '/label raw-tag /kind bug KIND/bug /remove-kind stale /priority p0 /area ui /triage accepted',
+      summary: '/label raw-tag /kind bug KIND/bug /remove-kind stale /priority p0 /area ui',
       url: 'https://github.com/sealos-apps/manta/issues/135#issuecomment-601',
       createdAt: '2027-01-01T00:00:00Z',
     }),
@@ -1744,7 +1743,7 @@ test('Prow labelPrefix prepends kind/priority/area/triage without double-prefixi
 
   const opsFrame = reloadFrames.find((f) => f.type === 'issue_ops' && f.deliveryId === 'prow-1')
   assert.ok(opsFrame, 'should dispatch prefixed label ops after reload')
-  assert.deepEqual(opsFrame.ops.addLabels, ['raw-tag', 'kind/bug', 'priority/p0', 'area/ui', 'triage/accepted'])
+  assert.deepEqual(opsFrame.ops.addLabels, ['raw-tag', 'kind/bug', 'priority/p0', 'area/ui'])
   assert.deepEqual(opsFrame.ops.removeLabels, ['kind/stale'])
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
