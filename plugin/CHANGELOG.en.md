@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.7 - 2027-01-01
+
+- **Per-Bot multi-label filter (OR / AND)**: Added a label filter bar inside the sidebar **GitHub** console so each Bot can filter by multiple GitHub labels in either **Any (OR)** or **All (AND)** mode.
+- **Distinct Bot channel title**: Renamed `botChannels[0].title` to **GitHub Live Bot** (`GitHub 实时助手`) so it no longer collides with Kettu's built-in GitHub channel; the sidebar entry stays concise **GitHub**.
+- **Streamlined plugin README**: Removed the redundant Install section from `plugin/README.md` and `plugin/README.en.md`, jumping straight into Quick Start with label filter and single-reaction guidance.
+- **5 QA fixes**: Added `HEAD` support for `/`, `/index.html`, and `/health` on the relay; guarded `doneReaction` so `status: 'running'` updates cannot prematurely replace the accepted reaction; guarded `delivery.labels` with `Array.isArray`; reset label drafts on refresh/sign-out; and cleared rule/label drafts on save so normalized values appear immediately.
+
 ## 0.8.6 - 2027-01-01
 
 - **Marketplace release docs**: Prioritized one-click Kettu Marketplace install (`@cuisongliu/github-relay-bot`) and removed all `git clone` install instructions.

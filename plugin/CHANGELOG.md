@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.8.7 - 2027-01-01
+
+- **按 Bot 多标签检测（或 / 且）**：侧栏「GitHub」控制台新增标签筛选栏，每个 Bot 可配置多个 GitHub 标签并选择 **满足任一（或）** 或 **全部满足（且）** 模式。
+- **区分官方 GitHub 渠道标题**：`botChannels[0].title` 更新为 **「GitHub 实时助手」**（en: `GitHub Live Bot`），避免在外部渠道和连接弹窗中与 Kettu 官方内置 GitHub 撞名；左侧栏入口仍保持简短「GitHub」。
+- **精简插件说明页**：移除 `plugin/README.md` 与 `plugin/README.en.md` 中的 `## 安装方式` 段落，直接从「快速上手」开始，并补齐多标签检测与单表情替换说明。
+- **5 处 QA 实测修复**：中转服务 `/`、`/index.html`、`/health` 补齐 `HEAD` 支持；`doneReaction` 限定 `status === 'done'`（或未带状态）避免进度消息提前替换接单表情；为 `delivery.labels` 增加数组校验；刷新/退出时重置标签草稿；保存指令/标签后清空草稿以立即展示归一化结果。
+
 ## 0.8.6 - 2027-01-01
 
 - **上架前文档更新**：安装说明统一前置为从 Kettu 市场（`@cuisongliu/github-relay-bot`）一键安装，移除全部 `git clone` 本地克隆安装说明。
