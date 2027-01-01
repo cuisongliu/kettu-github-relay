@@ -2,13 +2,13 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "github-relay-bot",
   "displayName": "GitHub Relay Bot",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "GitHub webhooks via Sealos relay with GitHub OAuth.",
   "author": { "name": "cuisongliu" },
   "homepage": "https://github.com/cuisongliu/kettu-github-relay",
   "repository": "https://github.com/cuisongliu/kettu-github-relay",
   "license": "MIT",
-  "keywords": ["github", "bot", "webhook", "oauth", "sealos", "channel", "relay", "shared-app"],
+  "keywords": ["github", "bot", "webhook", "oauth", "sealos", "channel", "relay"],
   "extensions": {
     "sh.kettu": {
       "format": 1,
@@ -16,8 +16,8 @@
       "kettu": ">=0.1.98 || 0.0.0",
       "title": { "en": "GitHub Relay Bot", "zh-CN": "GitHub 自建中转 Bot" },
       "description": {
-        "en": "Orca-style: sign in with GitHub once, pick repos, share across Bots.",
-        "zh-CN": "Orca 同款：点 GitHub 登录一次、选仓库，所有 Bot 共享。"
+        "en": "GitHub OAuth once, org/repo selector, native role & model settings.",
+        "zh-CN": "GitHub 一键登录一次，保留选仓、谁能叫它及智能体模型设置。"
       },
       "script": "./sh.kettu/main.js",
       "api": 1,
@@ -43,8 +43,8 @@
           "shortLabel": "GH",
           "title": { "en": "GitHub", "zh-CN": "GitHub" },
           "description": {
-            "en": "Shared GitHub App relay. Sign in with GitHub once and pick repos.",
-            "zh-CN": "共享 GitHub App 中转，登录 GitHub 一次并选择仓库即可。"
+            "en": "Uses your signed-in GitHub account. Keeps role and model controls.",
+            "zh-CN": "复用已登录 GitHub 账号，保留「谁能叫它」与「智能体和模型」。"
           },
           "howToAsk": "@{{handle}} <task>",
           "capabilities": {
@@ -52,7 +52,6 @@
             "group": true,
             "pairing": false,
             "scopes": true,
-            "sharedApp": true,
             "replyModes": ["summary", "full"]
           },
           "roles": [
@@ -75,7 +74,26 @@
               "default": "ignore",
               "choices": ["ignore", "ask"]
             }
-          ]
+          ],
+          "connection": {
+            "noun": { "en": "GitHub", "zh-CN": "GitHub" },
+            "help": {
+              "en": "Reuses your one-time GitHub login from the plugin console — no URL or Token needed. Leave repos empty to follow the console selection.",
+              "zh-CN": "自动复用插件控制台的 GitHub 登录态，无需再填地址或 Token。仓库留空则跟随控制台勾选范围。"
+            },
+            "ownerIdentity": "platform",
+            "fields": [
+              {
+                "key": "repos",
+                "type": "string",
+                "title": { "en": "Repositories (optional)", "zh-CN": "仅监听这些仓库（可选）" },
+                "description": {
+                  "en": "Comma-separated owner/repo. Empty uses console selection.",
+                  "zh-CN": "逗号分隔 owner/repo；留空自动使用控制台已选仓库。"
+                }
+              }
+            ]
+          }
         }
       ],
       "views": [
@@ -84,8 +102,8 @@
           "kind": "custom",
           "title": { "en": "GitHub Relay Console", "zh-CN": "GitHub 中转控制台" },
           "description": {
-            "en": "Sign in with GitHub, manage installed repos, and view deliveries.",
-            "zh-CN": "GitHub 一键登录、管理已安装仓库与查看实时投递。"
+            "en": "Sign in with GitHub, select orgs/repos, and view live deliveries.",
+            "zh-CN": "GitHub 一键登录、按组织勾选仓库与查看实时投递。"
           },
           "icon": "globe",
           "page": true,

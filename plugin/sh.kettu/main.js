@@ -1,18 +1,21 @@
 // @ts-check
 
 /**
- * GitHub Relay Bot plugin (v0.3.0 — Orca-style zero-manual-config UX):
- * - Fixed PUBLIC relay endpoint (zero secrets in repository).
- * - Sign in once with GitHub OAuth in browser; server verifies OWNER_GITHUB_IDS
- *   and issues a revocable opaque session token stored strictly in local Kettu storage.
- * - Single shared outbound WebSocket serves all Bots (`sharedApp: true`).
- * - Permission downgraded from high-risk `network.custom` to normal `network:stgxuaxuewyn.sealosbja.site`.
+ * GitHub Relay Bot plugin (v0.5.0):
+ * Best of both worlds:
+ * 1. Sign in ONCE with GitHub OAuth in the plugin console (zero manual URL/Token).
+ * 2. Browse & select authorized orgs/repos in the console (grouped, searchable).
+ * 3. Per-Bot `connection` dialog preserves Kettu's native **"谁能叫它" (roles)** and
+ *    **"智能体和模型" (agent & model override)** controls — with zero URL/Token fields
+ *    (only an optional `repos` override).
+ * 4. All Bots share ONE outbound multiplexed WebSocket to `https://stgxuaxuewyn.sealosbja.site`.
  */
 
 const CHANNEL_ID = 'github'
 const RELAY_URL = 'https://stgxuaxuewyn.sealosbja.site'
 const STORAGE_AUTH_KEY = 'oauth_session'
 const STORAGE_SELECTED_REPOS_KEY = 'selected_repos'
+const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 const DEFAULT_EVENTS = [
   'issues',
   'issue_comment',
@@ -38,6 +41,13 @@ const MAX_DELIVERY_META = 500
  *   githubId: string
  *   login: string
  * }} StoredAuth
+ *
+ * @typedef {{
+ *   ref: import('../node_modules/@kettuai/plugin-api/index').BotChannelConnectionRef
+ *   repos: string[]
+ *   knowsRoles: boolean
+ *   identity: import('../node_modules/@kettuai/plugin-api/index').BotChannelIdentity
+ * }} BotEntry
  *
  * @typedef {{
  *   type: 'delivery'
@@ -68,8 +78,6 @@ const runtime = {
   appSlug: /** @type {string | null} */ (null),
   socketId: /** @type {string | null} */ (null),
   connected: false,
-  running: false,
-  knowsRoles: false,
   generation: 0,
   retryDelayMs: MIN_RETRY_MS,
   pingTimer: /** @type {ReturnType<typeof setTimeout> | null} */ (null),
@@ -77,12 +85,12 @@ const runtime = {
   pollTimer: /** @type {ReturnType<typeof setTimeout> | null} */ (null),
   oauthPending: false,
   oauthError: /** @type {string | null} */ (null),
-  /** @type {string[] | null} Null = listen to all authorized repos; array = explicit allowlist. */
+  /** @type {string[] | null} Null = listen to all authorized repos; array = explicit console selection. */
   selectedRepos: /** @type {string[] | null} */ (null),
-  /** @type {Array<{ id: string; handle: string; name: string; repos: string[]; events: string[] }>} */
-  bots: [],
 }
 
+/** @type {Map<string, BotEntry>} */
+const entries = new Map()
 /** @type {Map<string, { installationId: number | null; repo: string; number: number; commentId: number | null }>} */
 const deliveryMeta = new Map()
 
@@ -117,6 +125,29 @@ function splitList(raw) {
     .split(/[,\n\r;]+/)
     .map((item) => item.trim())
     .filter((item) => item.length > 0)
+}
+
+/** @param {string} raw */
+function parseRepoList(raw) {
+  /** @type {string[]} */
+  const out = []
+  /** @type {Set<string>} */
+  const seen = new Set()
+  for (const item of splitList(raw)) {
+    const cleaned = item
+      .replace(/^https?:\/\/github\.com\//i, '')
+      .replace(/\.git$/i, '')
+      .replace(/\/+$/, '')
+    if (!REPO_PATTERN.test(cleaned)) {
+      throw new Error(`Invalid repository "${clip(item, 60)}". Use owner/repo format.`)
+    }
+    const lower = cleaned.toLowerCase()
+    if (!seen.has(lower)) {
+      seen.add(lower)
+      out.push(cleaned)
+    }
+  }
+  return out
 }
 
 async function readEventsSetting() {
@@ -166,7 +197,7 @@ async function readSelectedRepos() {
     const raw = await kettu.call('storage.get', STORAGE_SELECTED_REPOS_KEY)
     if (raw === null || raw === undefined) return null
     if (Array.isArray(raw)) {
-      return [...new Set(raw.map((r) => String(r).trim()).filter((r) => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(r)))]
+      return [...new Set(raw.map((r) => String(r).trim()).filter((r) => REPO_PATTERN.test(r)))]
     }
   } catch {
     // Ignore storage read failure.
@@ -181,22 +212,47 @@ async function saveSelectedRepos(repos) {
     await kettu.call('storage.delete', STORAGE_SELECTED_REPOS_KEY).catch(() => {})
     return
   }
-  const clean = [...new Set(repos.map((r) => String(r).trim()).filter((r) => /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(r)))]
+  const clean = [...new Set(repos.map((r) => String(r).trim()).filter((r) => REPO_PATTERN.test(r)))]
   runtime.selectedRepos = clean
   await kettu.call('storage.set', STORAGE_SELECTED_REPOS_KEY, clean)
 }
 
 /**
- * Computes effective repo filter by intersecting Bot scope (if any) with user-selected repos.
- * @param {string[]} botScope
- * @param {string[] | null} selected
+ * Effective repos for one Bot connection:
+ * - If the Bot connection explicitly lists `repos`, use those.
+ * - Otherwise fall back to the plugin console's `selectedRepos` (or `[]` = all authorized).
+ * @param {string[]} botRepos
+ * @param {string[] | null} consoleSelected
  */
-function effectiveReposForBot(botScope, selected) {
-  const hasBotScope = Array.isArray(botScope) && botScope.length > 0
-  if (selected === null) return hasBotScope ? botScope : []
-  if (!hasBotScope) return selected
-  const allow = new Set(selected.map((r) => r.toLowerCase()))
-  return botScope.filter((r) => allow.has(r.toLowerCase()))
+function effectiveReposForEntry(botRepos, consoleSelected) {
+  if (botRepos.length > 0) return botRepos
+  return consoleSelected ?? []
+}
+
+/** @param {string} connectionId */
+async function hostKnowsRoles(connectionId) {
+  try {
+    const answer = await kettu.call('bots.list', { channel: CHANNEL_ID, connection: connectionId })
+    return answer.roles === true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Builds a unique per-connection identity so Kettu allows connecting multiple Bots
+ * using the same signed-in GitHub account.
+ * @param {StoredAuth} auth
+ * @param {string} connectionId
+ * @param {string[]} repos
+ */
+function buildIdentity(auth, connectionId, repos) {
+  const scopeLabel = repos.length === 0 ? 'console scope' : repos.length === 1 ? repos[0] : `${repos[0]} +${repos.length - 1}`
+  const appPrefix = runtime.appSlug ? `${runtime.appSlug}[bot]` : `@${auth.login}`
+  return {
+    id: `relay:${auth.githubId || auth.login}:${connectionId}`,
+    label: clip(`${appPrefix} · ${scopeLabel}`, 120),
+  }
 }
 
 /** @param {string} hostId */
@@ -249,20 +305,32 @@ async function fetchRelayState(token) {
 }
 
 /**
+ * @param {string} connectionId
  * @param {import('../node_modules/@kettuai/plugin-api/index').BotChannelConnectionState} state
  * @param {string | null} [detail]
  * @param {import('../node_modules/@kettuai/plugin-api/index').BotChannelIdentity} [identity]
  */
-async function reportStatus(state, detail = null, identity = undefined) {
+async function reportEntryStatus(connectionId, state, detail = null, identity = undefined) {
   try {
     await kettu.call('bots.channelStatus', {
       channel: CHANNEL_ID,
+      connection: connectionId,
       state,
       detail,
       ...(identity ? { identity } : {}),
     })
   } catch (err) {
-    console.warn(`Failed to report shared channelStatus: ${errorMessage(err)}`)
+    console.warn(`Failed to report channelStatus (${connectionId}): ${errorMessage(err)}`)
+  }
+}
+
+/**
+ * @param {import('../node_modules/@kettuai/plugin-api/index').BotChannelConnectionState} state
+ * @param {string | null} detail
+ */
+async function reportAllStatus(state, detail) {
+  for (const entry of entries.values()) {
+    await reportEntryStatus(entry.ref.id, state, detail, state === 'connected' ? entry.identity : undefined)
   }
 }
 
@@ -293,54 +361,19 @@ async function closeSocket() {
   await kettu.call('network.ws.close', { id, code: 1000 }).catch(() => {})
 }
 
-async function refreshBotsList() {
-  try {
-    const answer = await kettu.call('bots.list', { channel: CHANNEL_ID })
-    runtime.knowsRoles = answer.roles === true
-    const list = Array.isArray(answer.bots) ? answer.bots : []
-    runtime.bots = list
-      .filter((b) => !b.paused)
-      .map((b) => ({
-        id: b.id,
-        handle: b.handle,
-        name: b.name,
-        repos: Array.isArray(b.scope) ? b.scope : [],
-        events: runtime.events,
-      }))
-    if (runtime.bots.length > 0 && runtime.bots[0].handle) {
-      runtime.hostId = runtime.bots[0].handle.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 64)
-    }
-  } catch {
-    runtime.knowsRoles = false
-    runtime.bots = []
-  }
-}
-
 async function sendHello() {
   if (!runtime.socketId || !runtime.connected) return
   runtime.selectedRepos = await readSelectedRepos()
-  await refreshBotsList()
-  const payloadBots =
-    runtime.bots.length > 0
-      ? runtime.bots.map((b) => ({
-          botId: b.id,
-          handle: b.handle,
-          name: b.name,
-          repos: effectiveReposForBot(b.repos, runtime.selectedRepos),
-          events: runtime.events,
-        }))
-      : [
-          {
-            botId: 'shared',
-            handle: '',
-            name: 'Kettu Shared',
-            repos: runtime.selectedRepos ?? [],
-            events: runtime.events,
-          },
-        ]
+  const bots = [...entries.values()].map((entry) => ({
+    botId: entry.ref.botId,
+    handle: entry.ref.botHandle,
+    name: entry.ref.botName,
+    repos: effectiveReposForEntry(entry.repos, runtime.selectedRepos),
+    events: runtime.events,
+  }))
   await kettu.call('network.ws.send', {
     id: runtime.socketId,
-    data: JSON.stringify({ type: 'hello', hostId: runtime.hostId, bots: payloadBots }),
+    data: JSON.stringify({ type: 'hello', hostId: runtime.hostId, bots }),
   })
 }
 
@@ -349,7 +382,7 @@ function schedulePing(gen) {
   if (runtime.pingTimer !== null) clearTimeout(runtime.pingTimer)
   runtime.pingTimer = setTimeout(() => {
     runtime.pingTimer = null
-    if (!runtime.running || runtime.generation !== gen || !runtime.socketId || !runtime.connected) return
+    if (entries.size === 0 || runtime.generation !== gen || !runtime.socketId || !runtime.connected) return
     void kettu
       .call('network.ws.send', { id: runtime.socketId, data: JSON.stringify({ type: 'ping' }) })
       .catch(() => {})
@@ -360,41 +393,62 @@ function schedulePing(gen) {
 /** @param {number} gen @param {string} detail */
 function scheduleReconnect(gen, detail) {
   clearTimers()
-  void reportStatus('reconnecting', clip(detail, 200))
+  void reportAllStatus('reconnecting', clip(detail, 200))
   const delay = runtime.retryDelayMs
   runtime.retryDelayMs = Math.min(MAX_RETRY_MS, runtime.retryDelayMs * 2)
   runtime.reconnectTimer = setTimeout(() => {
     runtime.reconnectTimer = null
-    if (!runtime.running || runtime.generation !== gen) return
-    void connectSharedSocket(gen)
+    if (entries.size === 0 || runtime.generation !== gen) return
+    void connectSocket(gen)
   }, delay)
 }
 
 /** @param {number} gen */
-async function connectSharedSocket(gen) {
-  if (!runtime.running || runtime.generation !== gen) return
+async function connectSocket(gen) {
+  if (entries.size === 0 || runtime.generation !== gen) return
   await closeSocket()
   clearTimers()
   const auth = await readStoredAuth()
   if (!auth) {
-    await reportStatus('error', 'Sign in with GitHub on the plugin console.')
+    await reportAllStatus('error', 'Sign in with GitHub on GitHub Relay Console.')
     return
   }
-  await reportStatus('connecting', null)
+  await reportAllStatus('connecting', null)
   try {
     const opened = await kettu.call('network.ws.open', {
       url: toWsUrl(runtime.hostId),
       headers: { authorization: `Bearer ${auth.token}` },
     })
-    if (!runtime.running || runtime.generation !== gen) {
+    if (entries.size === 0 || runtime.generation !== gen) {
       await kettu.call('network.ws.close', { id: opened.id, code: 1000 }).catch(() => {})
       return
     }
     runtime.socketId = opened.id
   } catch (err) {
-    if (!runtime.running || runtime.generation !== gen) return
+    if (entries.size === 0 || runtime.generation !== gen) return
     scheduleReconnect(gen, errorMessage(err))
   }
+}
+
+/** @param {DeliveryEnvelope} delivery */
+function matchEntries(delivery) {
+  const wantRepo = delivery.repo.toLowerCase()
+  const wantEvent = delivery.event.toLowerCase()
+  const eventOk = runtime.events.length === 0 || runtime.events.some((ev) => ev.toLowerCase() === wantEvent)
+  if (!eventOk) return []
+
+  const all = [...entries.values()].filter((entry) => {
+    const eff = effectiveReposForEntry(entry.repos, runtime.selectedRepos)
+    return eff.length === 0 || eff.some((r) => r.toLowerCase() === wantRepo)
+  })
+  if (all.length === 0) return []
+  if (delivery.mentionHandle) {
+    const byHandle = all.filter(
+      (entry) => entry.ref.botHandle.toLowerCase() === delivery.mentionHandle?.toLowerCase(),
+    )
+    if (byHandle.length > 0) return byHandle
+  }
+  return all
 }
 
 /** @param {DeliveryEnvelope} delivery @param {boolean} isZh */
@@ -439,44 +493,6 @@ function formatInboundText(delivery, isZh) {
   ].join('\n')
 }
 
-async function startSharedChannel() {
-  runtime.running = false
-  runtime.generation++
-  clearTimers()
-  await closeSocket()
-
-  const auth = await readStoredAuth()
-  if (!auth) {
-    await reportStatus('error', 'Sign in with GitHub on GitHub Relay Console.')
-    return
-  }
-
-  await reportStatus('connecting', null)
-  runtime.events = await readEventsSetting()
-  try {
-    const check = await fetchRelayState(auth.token)
-    if (!check.ok) {
-      if (check.errorCode === 'unauthorized') {
-        await clearStoredAuth()
-        await reportStatus('error', 'GitHub session expired — sign in again.')
-        return
-      }
-      await reportStatus('error', `Relay server returned HTTP ${check.status}`)
-      return
-    }
-    runtime.appSlug = typeof check.data?.appSlug === 'string' && check.data.appSlug ? check.data.appSlug : null
-  } catch (err) {
-    await reportStatus('error', clip(errorMessage(err), 200))
-    return
-  }
-
-  runtime.running = true
-  runtime.retryDelayMs = MIN_RETRY_MS
-  runtime.selectedRepos = await readSelectedRepos()
-  await refreshBotsList()
-  await connectSharedSocket(runtime.generation)
-}
-
 async function buildConsoleSnapshot() {
   const auth = await readStoredAuth()
   if (!auth) {
@@ -501,6 +517,7 @@ async function buildConsoleSnapshot() {
         onlineHostIds: [],
         pendingDeliveries: 0,
         installations: [],
+        selectedRepos: null,
         recentEvents: [],
         errorMessage: 'Relay server unreachable',
       }
@@ -518,6 +535,7 @@ async function buildConsoleSnapshot() {
       onlineHostIds: [],
       pendingDeliveries: 0,
       installations: [],
+      selectedRepos: null,
       recentEvents: [],
       errorMessage: runtime.oauthError,
     }
@@ -541,6 +559,7 @@ async function buildConsoleSnapshot() {
           onlineHostIds: [],
           pendingDeliveries: 0,
           installations: [],
+          selectedRepos: null,
           recentEvents: [],
           errorMessage: 'Session expired. Please sign in with GitHub again.',
         }
@@ -558,6 +577,7 @@ async function buildConsoleSnapshot() {
         onlineHostIds: [],
         pendingDeliveries: 0,
         installations: [],
+        selectedRepos: null,
         recentEvents: [],
         errorMessage: `Relay server returned HTTP ${res.status}`,
       }
@@ -596,6 +616,7 @@ async function buildConsoleSnapshot() {
       onlineHostIds: [],
       pendingDeliveries: 0,
       installations: [],
+      selectedRepos: null,
       recentEvents: [],
       errorMessage: clip(errorMessage(err), 240),
     }
@@ -632,14 +653,17 @@ function scheduleOAuthPoll(state, sessionCode, locale, frame, attempt) {
             githubId: String(d.githubId ?? ''),
             login: String(d.login ?? 'github-user'),
           })
-          await startSharedChannel()
+          if (entries.size > 0) {
+            runtime.retryDelayMs = MIN_RETRY_MS
+            await connectSocket(++runtime.generation)
+          }
           const snapshot = await buildConsoleSnapshot()
           await kettu.call('ui.postMessage', { type: 'state', locale, snapshot }, { view: 'status', ...(frame ? { frame } : {}) }).catch(() => {})
           return
         }
         if (d.status === 'denied') {
           stopOAuthPoll()
-          runtime.oauthError = `Access denied for @${d.login ?? 'unknown'} (not in OWNER_GITHUB_IDS).`
+          runtime.oauthError = `Access denied for @${d.login ?? 'unknown'}.`
           const snapshot = await buildConsoleSnapshot()
           await kettu.call('ui.postMessage', { type: 'state', locale, snapshot }, { view: 'status', ...(frame ? { frame } : {}) }).catch(() => {})
           return
@@ -653,7 +677,7 @@ function scheduleOAuthPoll(state, sessionCode, locale, frame, attempt) {
         }
       }
     } catch {
-      // Transient poll hiccup; keep polling until timeout.
+      // Transient poll hiccup; keep polling.
     }
     scheduleOAuthPoll(state, sessionCode, locale, frame, attempt + 1)
   }, OAUTH_POLL_INTERVAL_MS)
@@ -673,7 +697,7 @@ async function beginOAuthLogin(locale, frame) {
       const parsed = JSON.parse(res.body)
       if (parsed?.error) errText = String(parsed.error)
     } catch {
-      // Keep status code fallback.
+      // Keep status fallback.
     }
     runtime.oauthError = errText
     return
@@ -689,21 +713,20 @@ async function beginOAuthLogin(locale, frame) {
 }
 
 // ============================================================================================
-// WebSocket lifecycle
+// Shared outbound WebSocket events
 // ============================================================================================
 
 kettu.on('network.ws.open', async ({ id }) => {
-  if (id !== runtime.socketId || !runtime.running) return
+  if (id !== runtime.socketId || entries.size === 0) return
   runtime.connected = true
   runtime.retryDelayMs = MIN_RETRY_MS
   await sendHello().catch((err) => console.warn(`hello failed: ${errorMessage(err)}`))
-  const label = runtime.appSlug ? `${runtime.appSlug}[bot]` : RELAY_URL.replace(/^https?:\/\//, '')
-  await reportStatus('connected', 'GitHub OAuth Relay WS', { id: `shared:${RELAY_URL}`, label })
+  await reportAllStatus('connected', 'GitHub OAuth Relay WS')
   schedulePing(runtime.generation)
 })
 
 kettu.on('network.ws.message', async ({ id, data }) => {
-  if (id !== runtime.socketId || !runtime.running) return
+  if (id !== runtime.socketId || entries.size === 0) return
   /** @type {any} */
   let parsed
   try {
@@ -728,26 +751,8 @@ kettu.on('network.ws.message', async ({ id, data }) => {
     commentId: delivery.commentId,
   })
 
-  // Enforce local user-selected org/repo allowlist before routing to Kettu Bots.
-  if (runtime.selectedRepos !== null) {
-    const allowed = new Set(runtime.selectedRepos.map((r) => r.toLowerCase()))
-    if (!allowed.has(delivery.repo.toLowerCase())) {
-      await kettu
-        .call('network.ws.send', {
-          id,
-          data: JSON.stringify({
-            type: 'ack',
-            deliveryId: delivery.deliveryId,
-            status: 'rejected',
-            reason: 'Repository not selected in plugin console',
-          }),
-        })
-        .catch(() => {})
-      return
-    }
-  }
-
-  if (!runtime.knowsRoles && (delivery.fromBot || delivery.authorRole !== 'owner')) {
+  const matched = matchEntries(delivery)
+  if (matched.length === 0) {
     await kettu
       .call('network.ws.send', {
         id,
@@ -755,7 +760,7 @@ kettu.on('network.ws.message', async ({ id, data }) => {
           type: 'ack',
           deliveryId: delivery.deliveryId,
           status: 'rejected',
-          reason: 'Dropped on older Kettu host without role filtering',
+          reason: 'No matching Bot connection for this repository/event',
         }),
       })
       .catch(() => {})
@@ -764,56 +769,60 @@ kettu.on('network.ws.message', async ({ id, data }) => {
 
   const isZh = await isAppZh()
   const threadKey = delivery.number > 0 ? `${delivery.repo}#${delivery.number}` : delivery.repo
-  try {
-    const result = await kettu.call('bots.inbound', {
-      channel: CHANNEL_ID,
-      dedupId: `gh-relay:${delivery.deliveryId}`,
-      chatId: delivery.repo,
-      chatTitle: delivery.repo,
-      threadId: threadKey,
-      messageId: delivery.commentId ? `comment:${delivery.commentId}` : `issue:${delivery.number}`,
-      deliveryId: delivery.deliveryId,
-      senderId: delivery.authorId || delivery.authorLogin,
-      senderLabel: `@${delivery.authorLogin} · ${threadKey}`,
-      isDirect: false,
-      ...(delivery.mentionHandle ? { botHandle: delivery.mentionHandle } : {}),
-      text: formatInboundText(delivery, isZh),
-      externalUrl: delivery.url || null,
-      scope: delivery.repo,
-      key: threadKey,
-      keyTitle: clip(delivery.number > 0 ? `#${delivery.number} ${delivery.title}`.trim() : delivery.repo, MAX_KEY_TITLE_CHARS),
-      role: delivery.authorRole,
-      ...(delivery.fromBot ? { fromBot: true } : {}),
-    })
-    const pendingOwnerApproval =
-      !result.accepted &&
-      typeof result.reason === 'string' &&
-      /waiting for the owner/i.test(result.reason)
-    const ackStatus = result.accepted || pendingOwnerApproval ? 'accepted' : 'rejected'
-    await kettu
-      .call('network.ws.send', {
-        id,
-        data: JSON.stringify({
-          type: 'ack',
-          deliveryId: delivery.deliveryId,
-          status: ackStatus,
-          ...(ackStatus === 'rejected' && result.reason ? { reason: result.reason } : {}),
-        }),
+  let anyAccepted = false
+  let lastReason = ''
+
+  for (const entry of matched) {
+    if (!entry.knowsRoles && (delivery.fromBot || delivery.authorRole !== 'owner')) {
+      lastReason = 'Dropped on older Kettu host without role filtering'
+      continue
+    }
+    try {
+      const result = await kettu.call('bots.inbound', {
+        channel: CHANNEL_ID,
+        connection: entry.ref.id,
+        dedupId: `gh-relay:${entry.ref.id}:${delivery.deliveryId}`,
+        chatId: delivery.repo,
+        chatTitle: delivery.repo,
+        threadId: threadKey,
+        messageId: delivery.commentId ? `comment:${delivery.commentId}` : `issue:${delivery.number}`,
+        deliveryId: delivery.deliveryId,
+        senderId: delivery.authorId || delivery.authorLogin,
+        senderLabel: `@${delivery.authorLogin} · ${threadKey}`,
+        isDirect: false,
+        text: formatInboundText(delivery, isZh),
+        externalUrl: delivery.url || null,
+        scope: delivery.repo,
+        key: threadKey,
+        keyTitle: clip(delivery.number > 0 ? `#${delivery.number} ${delivery.title}`.trim() : delivery.repo, MAX_KEY_TITLE_CHARS),
+        role: delivery.authorRole,
+        ...(delivery.fromBot ? { fromBot: true } : {}),
       })
-      .catch(() => {})
-  } catch (err) {
-    await kettu
-      .call('network.ws.send', {
-        id,
-        data: JSON.stringify({
-          type: 'ack',
-          deliveryId: delivery.deliveryId,
-          status: 'rejected',
-          reason: errorMessage(err),
-        }),
-      })
-      .catch(() => {})
+      const pendingOwnerApproval =
+        !result.accepted &&
+        typeof result.reason === 'string' &&
+        /waiting for the owner/i.test(result.reason)
+      if (result.accepted || pendingOwnerApproval) {
+        anyAccepted = true
+      } else if (result.reason) {
+        lastReason = result.reason
+      }
+    } catch (err) {
+      lastReason = errorMessage(err)
+    }
   }
+
+  await kettu
+    .call('network.ws.send', {
+      id,
+      data: JSON.stringify({
+        type: 'ack',
+        deliveryId: delivery.deliveryId,
+        status: anyAccepted ? 'accepted' : 'rejected',
+        ...(!anyAccepted && lastReason ? { reason: lastReason } : {}),
+      }),
+    })
+    .catch(() => {})
 })
 
 kettu.on('network.ws.close', ({ id, reason }) => {
@@ -821,7 +830,7 @@ kettu.on('network.ws.close', ({ id, reason }) => {
   runtime.socketId = null
   runtime.connected = false
   clearTimers()
-  if (runtime.running) {
+  if (entries.size > 0) {
     scheduleReconnect(runtime.generation, reason || 'Relay socket closed')
   }
 })
@@ -832,16 +841,18 @@ kettu.on('network.ws.error', ({ id, message }) => {
 })
 
 // ============================================================================================
-// Shared Bot channel lifecycle
+// Per-Bot connection lifecycle (preserves native "谁能叫它" + "智能体和模型" dialog!)
 // ============================================================================================
 
-kettu.on('botChannel.test', async ({ channel }) => {
-  if (channel !== CHANNEL_ID) return undefined
-  const auth = await readStoredAuth()
-  if (!auth) {
-    return { ok: false, error: 'Open GitHub Relay Console and click Sign in with GitHub first.' }
-  }
+kettu.on('botChannel.test', async ({ channel, connection }) => {
+  if (channel !== CHANNEL_ID || !connection) return undefined
   try {
+    const auth = await readStoredAuth()
+    if (!auth) {
+      return { ok: false, error: 'Open GitHub Relay Console and click Sign in with GitHub first.' }
+    }
+    const creds = await kettu.call('bots.credentials', { channel: CHANNEL_ID, connection: connection.id })
+    const repos = parseRepoList(String(creds.repos ?? ''))
     const res = await fetchRelayState(auth.token)
     if (!res.ok) {
       return {
@@ -849,33 +860,79 @@ kettu.on('botChannel.test', async ({ channel }) => {
         error: res.errorCode === 'unauthorized' ? 'Session expired — sign in with GitHub again.' : `Relay returned HTTP ${res.status}.`,
       }
     }
-    const slug = typeof res.data?.appSlug === 'string' && res.data.appSlug ? res.data.appSlug : 'github-relay'
-    const reposCount = Array.isArray(res.data?.installations)
-      ? res.data.installations.reduce((n, item) => n + (Array.isArray(item.repositories) ? item.repositories.length : 0), 0)
-      : 0
-    return { ok: true, label: `${slug}[bot] · @${auth.login} · ${reposCount} repo(s)` }
+    runtime.appSlug = typeof res.data?.appSlug === 'string' && res.data.appSlug ? res.data.appSlug : runtime.appSlug
+    return { ok: true, identity: buildIdentity(auth, connection.id, repos) }
   } catch (err) {
     return { ok: false, error: errorMessage(err) }
   }
 })
 
-kettu.on('botChannel.start', async ({ channel }) => {
-  if (channel !== CHANNEL_ID) return
-  await startSharedChannel()
+kettu.on('botChannel.start', async ({ channel, connection }) => {
+  if (channel !== CHANNEL_ID || !connection) return
+  await reportEntryStatus(connection.id, 'connecting', null)
+
+  const auth = await readStoredAuth()
+  if (!auth) {
+    await reportEntryStatus(connection.id, 'error', 'Sign in with GitHub on GitHub Relay Console.')
+    return
+  }
+
+  /** @type {string[]} */
+  let repos = []
+  try {
+    const creds = await kettu.call('bots.credentials', { channel: CHANNEL_ID, connection: connection.id })
+    repos = parseRepoList(String(creds.repos ?? ''))
+  } catch (err) {
+    await reportEntryStatus(connection.id, 'error', clip(errorMessage(err), 200))
+    return
+  }
+
+  runtime.events = await readEventsSetting()
+  runtime.selectedRepos = await readSelectedRepos()
+  try {
+    const check = await fetchRelayState(auth.token)
+    if (!check.ok) {
+      if (check.errorCode === 'unauthorized') await clearStoredAuth()
+      await reportEntryStatus(connection.id, 'error', check.errorCode === 'unauthorized' ? 'Session expired — sign in again.' : `Relay returned HTTP ${check.status}`)
+      return
+    }
+    runtime.appSlug = typeof check.data?.appSlug === 'string' && check.data.appSlug ? check.data.appSlug : runtime.appSlug
+  } catch (err) {
+    await reportEntryStatus(connection.id, 'error', clip(errorMessage(err), 200))
+    return
+  }
+
+  const knowsRoles = await hostKnowsRoles(connection.id)
+  const identity = buildIdentity(auth, connection.id, repos)
+  entries.set(connection.id, { ref: connection, repos, knowsRoles, identity })
+  if (connection.botHandle) {
+    runtime.hostId = connection.botHandle.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 64)
+  }
+
+  if (runtime.connected && runtime.socketId) {
+    await sendHello().catch(() => {})
+    await reportEntryStatus(connection.id, 'connected', 'GitHub OAuth Relay WS', identity)
+  } else if (!runtime.socketId && runtime.reconnectTimer === null) {
+    runtime.retryDelayMs = MIN_RETRY_MS
+    await connectSocket(++runtime.generation)
+  }
 })
 
-kettu.on('botChannel.stop', async ({ channel }) => {
-  if (channel !== CHANNEL_ID) return
-  stopOAuthPoll()
-  runtime.running = false
-  runtime.generation++
-  clearTimers()
-  await closeSocket()
-  await reportStatus('off', null)
+kettu.on('botChannel.stop', async ({ channel, connection }) => {
+  if (channel !== CHANNEL_ID || !connection) return
+  entries.delete(connection)
+  await reportEntryStatus(connection, 'off', null)
+  if (entries.size === 0) {
+    runtime.generation++
+    clearTimers()
+    await closeSocket()
+  } else if (runtime.connected) {
+    await sendHello().catch(() => {})
+  }
 })
 
 kettu.on('botChannel.reply', async (event) => {
-  if (event.channel !== CHANNEL_ID) return
+  if (event.channel !== CHANNEL_ID || !event.connection) return
   if (event.payload.status === 'waiting_user' || event.payload.status === 'failed') return
   if (!runtime.socketId || !runtime.connected) return
 
@@ -950,27 +1007,23 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
       }).catch(() => {})
     }
     await clearStoredAuth()
-    runtime.running = false
     runtime.generation++
     clearTimers()
     await closeSocket()
-    await reportStatus('off', null)
+    await reportAllStatus('off', null)
   } else if (action === 'saveSelectedRepos') {
     const next = msg.repos === null ? null : Array.isArray(msg.repos) ? msg.repos : []
     await saveSelectedRepos(next)
     if (runtime.connected && runtime.socketId) {
       await sendHello().catch((err) => console.warn(`hello refresh failed: ${errorMessage(err)}`))
     }
-  } else if (action === 'reconnect') {
-    await startSharedChannel()
+  } else if (action === 'reconnect' && entries.size > 0) {
+    runtime.retryDelayMs = MIN_RETRY_MS
+    await connectSocket(++runtime.generation)
   }
 
   const snapshot = await buildConsoleSnapshot()
-  await kettu.call(
-    'ui.postMessage',
-    { type: 'state', locale, snapshot },
-    { view: 'status', frame },
-  )
+  await kettu.call('ui.postMessage', { type: 'state', locale, snapshot }, { view: 'status', frame })
 })
 
 kettu.on('view.data', async (request) => {
@@ -991,8 +1044,8 @@ kettu.on('view.data', async (request) => {
       body: [
         snap.errorMessage ? `> ${snap.errorMessage}\n` : '',
         isZh
-          ? '点击「用 GitHub 登录」完成一次授权后，即可直接管理仓库并让所有 Bot 共享实时 GitHub 监听。'
-          : 'Click "Sign in with GitHub" once to manage repos and share real-time GitHub events across all Bots.',
+          ? '登录一次后，在任意 Bot 的 **设置 › 入口 › 添加外部渠道 › GitHub** 即可保留「谁能叫它」与「智能体和模型」设置。'
+          : 'After signing in once, add GitHub under any Bot to keep role and agent/model controls.',
       ]
         .filter(Boolean)
         .join('\n'),
@@ -1003,34 +1056,13 @@ kettu.on('view.data', async (request) => {
     }
   }
 
-  if (snap.status === 'oauth_missing') {
-    return {
-      title: isZh ? '服务端尚未启用 GitHub OAuth 登录' : 'GitHub OAuth not configured on server',
-      subtitle: RELAY_URL,
-      icon: /** @type {'alert'} */ ('alert'),
-      fields: [{ label: isZh ? '中转服务' : 'Relay', value: RELAY_URL, mono: true }],
-      body: isZh
-        ? '请在 Sealos 环境变量补充 `GITHUB_APP_CLIENT_ID` 与 `GITHUB_APP_CLIENT_SECRET` 后重启。'
-        : 'Set `GITHUB_APP_CLIENT_ID` and `GITHUB_APP_CLIENT_SECRET` on the relay server and restart.',
-      actions: [{ id: 'refresh', label: isZh ? '刷新状态' : 'Refresh', icon: 'reload', primary: true }],
-    }
-  }
-
   const orgCounts = snap.installations
-    .map((item) => {
-      const login = item.accountLogin || 'unknown'
-      const count = Array.isArray(item.repositories) ? item.repositories.length : 0
-      return `${login} (${count})`
-    })
+    .map((item) => `${item.accountLogin || 'unknown'} (${Array.isArray(item.repositories) ? item.repositories.length : 0})`)
     .filter(Boolean)
   const scopeSummary =
     snap.selectedRepos === null || snap.selectedRepos === undefined
-      ? isZh
-        ? `全部已开放仓库（${repos.length} 个）`
-        : `All authorized repos (${repos.length})`
-      : isZh
-        ? `已选监听 ${snap.selectedRepos.length} / ${repos.length} 个仓库`
-        : `Selected ${snap.selectedRepos.length} / ${repos.length} repos`
+      ? isZh ? `全部已开放仓库（${repos.length} 个）` : `All authorized repos (${repos.length})`
+      : isZh ? `已选监听 ${snap.selectedRepos.length} / ${repos.length} 个仓库` : `Selected ${snap.selectedRepos.length} / ${repos.length} repos`
 
   return {
     title: snap.status === 'ready' ? (isZh ? `已登录 @${snap.userLogin}` : `Signed in as @${snap.userLogin}`) : isZh ? '中转服务异常' : 'Relay error',
@@ -1040,13 +1072,12 @@ kettu.on('view.data', async (request) => {
       { label: isZh ? '中转服务' : 'Relay', value: RELAY_URL, mono: true },
       { label: isZh ? '长连接状态' : 'WebSocket', value: snap.wsConnected ? (isZh ? '在线' : 'Online') : (isZh ? '未连接' : 'Offline') },
       { label: isZh ? '监听范围' : 'Scope', value: scopeSummary },
-      { label: isZh ? '离线队列' : 'Queued', value: String(snap.pendingDeliveries) },
+      { label: isZh ? '已绑 Bot 数' : 'Connected Bots', value: String(entries.size) },
     ],
     body: [
       snap.errorMessage ? `> ${snap.errorMessage}` : '',
       orgCounts.length > 0 ? (isZh ? `- 已开放组织：${orgCounts.join('、')}` : `- Authorized orgs: ${orgCounts.join(', ')}`) : '',
       snap.installUrl ? (isZh ? `- 在 GitHub 增删授权仓库：${snap.installUrl}` : `- Manage GitHub App repos: ${snap.installUrl}`) : '',
-      isZh ? '- 可在支持自定义页面的客户端里按组织搜索并勾选具体要监听的仓库。' : '- Use the custom console view to search and select specific orgs/repos to listen to.',
     ]
       .filter(Boolean)
       .join('\n'),
@@ -1060,18 +1091,15 @@ kettu.on('view.data', async (request) => {
 kettu.on('view.action', async ({ action, locale }) => {
   if (action === 'login') {
     await beginOAuthLogin(locale, undefined)
-    return {
-      notice: isZhLocale(locale) ? '已在浏览器打开 GitHub 登录页' : 'Opened GitHub sign-in in browser',
-    }
+    return { notice: isZhLocale(locale) ? '已在浏览器打开 GitHub 登录页' : 'Opened GitHub sign-in in browser' }
   }
   if (action === 'logout') {
     stopOAuthPoll()
     await clearStoredAuth()
-    runtime.running = false
     runtime.generation++
     clearTimers()
     await closeSocket()
-    await reportStatus('off', null)
+    await reportAllStatus('off', null)
     return { notice: isZhLocale(locale) ? '已退出登录' : 'Signed out' }
   }
   if (action === 'refresh') {
