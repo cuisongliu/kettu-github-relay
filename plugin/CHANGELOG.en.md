@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.11 - 2027-01-01
+
+- Changed intentionally filtered CI event logs to info level with explicit reasons (dropping #0 suffix and reporting ack.reason to relay); documented CI event actions and failures-only filter settings in both plugin READMEs.
+
 ## 0.8.10 - 2027-01-01
 
 - Added CI event actions multiselect (defaults to completed only) and failures-only filter setting for check_run / workflow_run, taking effect live without reloading.
