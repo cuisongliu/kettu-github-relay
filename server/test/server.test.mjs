@@ -12,6 +12,7 @@ import {
   verifyGitHubSignature,
   verifySetupAuth,
 } from '../src/crypto.mjs'
+import { renderLandingPageHtml } from '../src/landing.mjs'
 import { ALLOWED_REACTIONS, removeAppReaction, renderManifestCallbackHtml, renderManifestSetupHtml } from '../src/github.mjs'
 import { createRelayServer, resolvePrivateKeyPem } from '../src/index.mjs'
 import { RelayStore } from '../src/store.mjs'
@@ -535,4 +536,29 @@ test('removeAppReaction deletes only this app bot matching reaction', async () =
   } finally {
     await new Promise((resolve) => mockGh.close(resolve))
   }
+})
+
+test('renderLandingPageHtml shows Chinese intro, install/usage guide, escapes slug, and leaks no secrets', () => {
+  const html = renderLandingPageHtml({
+    origin: 'https://regokokhxkvd.usw-1.sealos.app',
+    appConfigured: true,
+    oauthConfigured: true,
+    appSlug: 'kettu-bot-for-github',
+    version: '0.1.0',
+  })
+  assert.match(html, /GitHub 实时助手/)
+  assert.match(html, /安装插件（免 git clone）/)
+  assert.match(html, /快速上手（4 步）/)
+  assert.match(html, /https:\/\/github\.com\/apps\/kettu-bot-for-github\/installations\/new/)
+  assert.doesNotMatch(html, /RELAY_AUTH_TOKEN|GITHUB_WEBHOOK_SECRET|CLIENT_SECRET|PRIVATE_KEY/)
+
+  const xss = renderLandingPageHtml({
+    origin: 'https://example.com',
+    appConfigured: false,
+    oauthConfigured: false,
+    appSlug: 'bad"><script>alert(1)</script>',
+    version: '0.1.0',
+  })
+  assert.doesNotMatch(xss, /<script>alert\(1\)<\/script>/)
+  assert.match(xss, /待完成配置/)
 })

@@ -25,6 +25,7 @@ import {
   renderManifestSetupHtml,
   renderOAuthResultHtml,
 } from './github.mjs'
+import { renderLandingPageHtml } from './landing.mjs'
 import { compactWebhookEvent, normalizeRepo, RELAY_VERSION } from './protocol.mjs'
 import { RelayHub, RelayStore } from './store.mjs'
 
@@ -302,6 +303,23 @@ export function createRelayServer(options = {}) {
       const origin = resolveOrigin(req, config)
       const url = new URL(req.url || '/', origin)
       const method = (req.method || 'GET').toUpperCase()
+
+      if ((url.pathname === '/' || url.pathname === '/index.html') && method === 'GET') {
+        const html = renderLandingPageHtml({
+          origin,
+          appConfigured: isAppConfigured(config),
+          oauthConfigured: isOAuthConfigured(config),
+          appSlug: config.appSlug || null,
+          version: RELAY_VERSION,
+        })
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        })
+        res.end(html)
+        return
+      }
 
       if (url.pathname === '/health' && method === 'GET') {
         sendJson(res, 200, {
