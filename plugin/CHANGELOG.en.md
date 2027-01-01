@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.4 - 2027-01-01
+
+- **Configurable accepted/done emoji reactions (server + plugin)**: Added `ALLOWED_REACTIONS` and `addAppReaction` on the relay server; added **On accept** (default `👀`) and **On done** (default `None`) selectors inside the sidebar console, suppressing ack-only text stubs (`收到`, `OK`, `Received`) when a done reaction is selected.
+- **Per-command repository scope picker**: Each dispatch command rule now supports an optional `repos` array via an inline collapsible org-grouped picker (`All repos ▾`), scoping matches per repo.
+- **Simplified plain-Chinese UI & layout polish**: Removed the unused modal `note` field; shortened channel badges to `43 仓` / `43 repos` / `paused`; changed `connection.noun` to `GitHub Live Bot` to distinguish from the official plugin; aligned desktop rule rows, turned narrow-screen rows into clean mini-cards, and widened the deliveries table.
+
 ## 0.8.3 - 2027-01-01
 
 - **Moved global default switch into console**: Removed `requireTrigger` from plugin Settings and placed it inside the sidebar **GitHub** console card (`default_require_trigger`).
