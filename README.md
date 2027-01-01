@@ -16,25 +16,31 @@ Tracks the development plan in [Issue #1](https://github.com/cuisongliu/kettu-gi
 
 ## How to install the plugin
 
-Because this repository is a monorepo (`plugin/` + `server/`), make sure to install the **`plugin/` subdirectory** (not the repository root):
+No `git clone` required.
 
-### Option 1: Install from a local folder (recommended)
+### Option 1: Download the `.zip` from Releases (recommended)
 
-1. Clone this repository:
-   ```bash
-   git clone https://github.com/cuisongliu/kettu-github-relay.git
-   ```
-2. In Kettu, open **Marketplace › Add › From a folder or file…** and select `kettu-github-relay/plugin`.
+1. Download **`github-relay-bot.zip`** from the [latest GitHub Release](https://github.com/cuisongliu/kettu-github-relay/releases/latest/download/github-relay-bot.zip).
+2. In Kettu, open **Marketplace › Add › From a folder or file…** and pick the downloaded `.zip`.
 3. Review the permissions (`bots.bridge`, `network:regokokhxkvd.usw-1.sealos.app`, `system.open`) and click **Install**.
-4. Installing the plugin is completely passive — it does **not** prompt for login or make network requests during installation.
+4. Installing is completely passive — zero login popups or network calls during installation.
 
-> **Updating later**: Run `git pull` inside the clone, then open the plugin's menu in Kettu and click **Reload**. Settings, secrets, and local storage are preserved. (Local folder installs do not auto-update.)
+### Option 2: Paste the GitHub link directly
 
-### Option 2: Let a Kettu Agent install it
+Ask a Kettu Agent to install from the link (no clone):
 
-In any Kettu chat with local folder access, share the path to `kettu-github-relay/plugin` and ask the agent to install it (`install_extension`). You will confirm the permission card once.
+```text
+https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
+```
 
-> **Note**: Until published to the Kettu Marketplace, install from the cloned `plugin/` folder above.
+<details>
+<summary>Option 3: Local folder install (for developers)</summary>
+
+1. `git clone https://github.com/cuisongliu/kettu-github-relay.git`
+2. Open **Marketplace › Add › From a folder or file…** and select the **`plugin/` subdirectory** (not the repo root).
+3. To update later: `git pull`, then click **Reload** in the plugin's menu.
+
+</details>
 
 ## How to use in Kettu
 

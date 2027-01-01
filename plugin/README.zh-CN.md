@@ -2,12 +2,13 @@
 
 **纯安装零打扰、零手填地址/Token、按 Bot 独立选仓**，并完整保留 Kettu 原生「谁能叫它」与「智能体和模型」设置。
 
-## 安装方式
+## 安装方式（免 clone）
 
-1. 克隆仓库：`git clone https://github.com/cuisongliu/kettu-github-relay.git`
-2. 在 Kettu 打开 **Marketplace（市场）› Add（添加）› From a folder or file…**，选择本 **`plugin/`** 子目录（不要选仓库根目录）。
+1. 直接下载安装包：[**github-relay-bot.zip**](https://github.com/cuisongliu/kettu-github-relay/releases/latest/download/github-relay-bot.zip)。
+2. 打开 Kettu **Marketplace（市场）› Add（添加）› From a folder or file…**，直接选下载的 `.zip` 文件。
 3. 核对权限（`bots.bridge`、`network:regokokhxkvd.usw-1.sealos.app`、`system.open`）后点 **Install**。
-4. 后续更新：`git pull` 后在插件菜单点 **Reload** 即可（登录态与选仓记录会保留）。
+
+*（也可直接发链接 `https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin` 给 Kettu Agent 安装。）*
 
 ## 使用步骤
 
