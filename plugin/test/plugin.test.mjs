@@ -426,6 +426,44 @@ test('sidebar saveBotTrigger overrides modal command and supports mixed per-Bot 
   assert.equal(plugin.inbounds[5].connection, 'conn-plugin')
   assert.doesNotMatch(plugin.inbounds[5].text, /指令提示词/)
 
+  // Per-rule repo restriction: `/onlymanta` hits conn-bug on sealos-apps/manta, NOT on sealos-apps/other
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotTrigger',
+      connectionId: 'conn-bug',
+      rules: [{ command: '/onlymanta', prompt: '仅处理 manta 仓', repos: ['sealos-apps/manta'] }],
+      requireTrigger: true,
+    },
+  })
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotTrigger',
+      connectionId: 'conn-plugin',
+      rules: [{ command: '/xa', prompt: '需求分析', repos: null }],
+      requireTrigger: true,
+    },
+  })
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'd-manta-miss', repo: 'sealos-apps/other', summary: '/onlymanta wrong repo' }),
+  })
+  assert.equal(plugin.inbounds.length, 6)
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'd-manta-hit', repo: 'sealos-apps/manta', summary: '/onlymanta right repo' }),
+  })
+  assert.equal(plugin.inbounds.length, 7)
+  assert.equal(plugin.inbounds[6].connection, 'conn-bug')
+  assert.match(plugin.inbounds[6].text, /仅处理 manta 仓/)
+
   // Reset conn-plugin overrides back to modal + global default
   await plugin.emit('ui.message', {
     view: 'status',

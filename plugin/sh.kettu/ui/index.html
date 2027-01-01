@@ -185,12 +185,76 @@
     }
     .trigger-label { font-size: 12px; font-weight: 600; white-space: nowrap; }
     .rule-list { display: flex; flex-direction: column; gap: 7px; }
+    .rule-item {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
     .rule-row {
       display: grid;
       grid-template-columns: 128px minmax(0, 1fr) 34px;
       align-items: start;
       gap: 8px;
     }
+    .rule-scope-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      padding-left: 136px;
+    }
+    .rule-scope-btn {
+      font-size: 11px;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--bg-surface, #fff);
+      color: var(--text-secondary, #52525b);
+      border: 1px solid var(--border-default, #d4d4d8);
+    }
+    .rule-scope-btn.scoped {
+      color: var(--text-primary, #18181b);
+      border-color: var(--text-primary, #18181b);
+      font-weight: 500;
+    }
+    .rule-repo-drawer {
+      margin-left: 136px;
+      background: var(--bg-surface, #fff);
+      border: 1px solid var(--border-default, #e4e4e7);
+      border-radius: 9px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .rule-repo-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+      font-size: 11px;
+      color: var(--text-secondary, #52525b);
+    }
+    .rule-repo-org { font-size: 11px; font-weight: 600; margin-bottom: 4px; color: var(--text-primary, #18181b); }
+    .rule-repo-chips {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+      gap: 5px;
+    }
+    .rule-repo-chip {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 7px;
+      border-radius: 6px;
+      border: 1px solid var(--border-default, #e4e4e7);
+      background: var(--bg-app, #fafafa);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .rule-repo-chip:hover { border-color: var(--text-secondary, #a1a1aa); }
+    .rule-repo-chip input { margin: 0; accent-color: var(--text-primary, #18181b); }
     .trigger-input {
       width: 100%;
       min-height: 34px;
@@ -229,17 +293,22 @@
       color: var(--text-secondary, #52525b);
     }
     @media (max-width: 560px) {
-      .rule-row {
-        grid-template-columns: minmax(0, 1fr) 34px;
-        gap: 6px;
+      .rule-item {
         padding: 8px;
         border-radius: 8px;
         border: 1px solid var(--border-default, #e4e4e7);
         background: var(--bg-surface, #fff);
       }
+      .rule-row {
+        grid-template-columns: minmax(0, 1fr) 34px;
+        gap: 6px;
+      }
       .rule-row .trigger-input { grid-column: 1; grid-row: 1; }
       .rule-row .rule-remove { grid-column: 2; grid-row: 1; }
       .rule-row .prompt-input { grid-column: 1 / -1; grid-row: 2; min-height: 54px; }
+      .rule-scope-row { padding-left: 0; }
+      .rule-repo-drawer { margin-left: 0; }
+      .rule-repo-chips { grid-template-columns: 1fr; }
     }
     .trigger-foot {
       display: flex;
@@ -274,10 +343,12 @@
     /** @type {Set<string> | null} */
     let draftSet = null
     let dirty = false
-    /** @type {Array<{ command: string; prompt: string }> | null} */
+    /** @type {Array<{ command: string; prompt: string; repos: string[] | null }> | null} */
     let rulesDraft = null
     let reqTriggerDraft = null
     let triggerDirty = false
+    /** @type {number | null} */
+    let expandedRuleIdx = null
     let savedBanner = ''
     let triggerBanner = ''
 
@@ -335,8 +406,12 @@
       if (rulesDraft === null) {
         const src = Array.isArray(bot.rules) && bot.rules.length > 0
           ? bot.rules
-          : [{ command: bot.trigger || `/${bot.botHandle}`, prompt: '' }]
-        rulesDraft = src.map((r) => ({ command: String(r.command || ''), prompt: String(r.prompt || '') }))
+          : [{ command: bot.trigger || `/${bot.botHandle}`, prompt: '', repos: null }]
+        rulesDraft = src.map((r) => ({
+          command: String(r.command || ''),
+          prompt: String(r.prompt || ''),
+          repos: Array.isArray(r.repos) && r.repos.length > 0 ? [...r.repos] : null,
+        }))
       }
       if (reqTriggerDraft === null) reqTriggerDraft = Boolean(bot.requireTrigger)
       return { rules: rulesDraft, requireTrigger: reqTriggerDraft }
@@ -430,14 +505,69 @@
             </div>
             <div class="rule-list">
               ${trigDraft.rules
-                .map(
-                  (r, idx) => `
-                <div class="rule-row">
-                  <input class="trigger-input" type="text" data-rule-cmd="${idx}" maxlength="60" placeholder="/bug / /xa" value="${esc(r.command)}" />
-                  <textarea class="prompt-input" rows="1" data-rule-prompt="${idx}" maxlength="1000" placeholder="${t('专属提示词（可留空，留空则直接透传原消息）', 'Optional prompt (leave empty to pass message as-is)')}">${esc(r.prompt)}</textarea>
-                  <button class="rule-remove" type="button" data-rule-del="${idx}" title="${t('删除此指令', 'Remove')}">×</button>
-                </div>`,
-                )
+                .map((r, idx) => {
+                  const ruleRepos = Array.isArray(r.repos) && r.repos.length > 0 ? r.repos : null
+                  const isOpen = expandedRuleIdx === idx
+                  const scopeBtnLabel = ruleRepos
+                    ? t(`限定 ${ruleRepos.length} 仓`, `${ruleRepos.length} repos`)
+                    : t('仓库：跟随 Bot 全部', 'Repos: all for this Bot')
+                  const availableInstalls = installs
+                    .map((inst) => {
+                      const orgName = inst.accountLogin || 'unknown'
+                      const orgRepos = (Array.isArray(inst.repositories) ? inst.repositories : []).filter((repo) =>
+                        activeBot.mode === 'all'
+                          ? true
+                          : (activeBot.repos || []).some((x) => x.toLowerCase() === repo.toLowerCase()),
+                      )
+                      return { orgName, orgRepos }
+                    })
+                    .filter((g) => g.orgRepos.length > 0)
+                  const drawerHtml = isOpen
+                    ? `<div class="rule-repo-drawer">
+                        <div class="rule-repo-head">
+                          <span>${t('仅在勾选的仓库命中此指令（留空则跟随本 Bot 全部监听仓库）', 'Restrict this command to checked repos (empty = all Bot repos)')}</span>
+                          <div class="actions">
+                            <button class="sm" type="button" data-rule-repos-all="${idx}">${t('跟随全部', 'All Bot repos')}</button>
+                            <button class="sm" type="button" data-rule-scope-toggle="${idx}">${t('收起', 'Done')}</button>
+                          </div>
+                        </div>
+                        ${
+                          availableInstalls.length > 0
+                            ? availableInstalls
+                                .map(
+                                  (g) => `
+                          <div>
+                            <div class="rule-repo-org">${esc(g.orgName)}</div>
+                            <div class="rule-repo-chips">
+                              ${g.orgRepos
+                                .map((repo) => {
+                                  const shortName = repo.includes('/') ? repo.split('/')[1] : repo
+                                  const checked = ruleRepos && ruleRepos.some((x) => x.toLowerCase() === repo.toLowerCase()) ? 'checked' : ''
+                                  return `<label class="rule-repo-chip" title="${esc(repo)}"><input type="checkbox" data-rule-repo="${idx}" value="${esc(repo)}" ${checked} /><span>${esc(shortName)}</span></label>`
+                                })
+                                .join('')}
+                            </div>
+                          </div>`,
+                                )
+                                .join('')
+                            : `<div class="empty">${t('本 Bot 当前未勾选任何仓库（请先在下方选仓）', 'No repositories selected for this Bot yet.')}</div>`
+                        }
+                      </div>`
+                    : ''
+                  return `
+                <div class="rule-item">
+                  <div class="rule-row">
+                    <input class="trigger-input" type="text" data-rule-cmd="${idx}" maxlength="60" placeholder="/bug / /xa" value="${esc(r.command)}" />
+                    <textarea class="prompt-input" rows="1" data-rule-prompt="${idx}" maxlength="1000" placeholder="${t('专属提示词（可留空，留空则直接透传原消息）', 'Optional prompt (leave empty to pass message as-is)')}">${esc(r.prompt)}</textarea>
+                    <button class="rule-remove" type="button" data-rule-del="${idx}" title="${t('删除此指令', 'Remove')}">×</button>
+                  </div>
+                  <div class="rule-scope-row">
+                    <button class="rule-scope-btn ${ruleRepos ? 'scoped' : ''}" type="button" data-rule-scope-toggle="${idx}">${esc(scopeBtnLabel)} ${isOpen ? '▴' : '▾'}</button>
+                    ${ruleRepos ? `<span class="trigger-hint">${esc(ruleRepos.slice(0, 2).join(', '))}${ruleRepos.length > 2 ? ` +${ruleRepos.length - 2}` : ''}</span>` : ''}
+                  </div>
+                  ${drawerHtml}
+                </div>`
+                })
                 .join('')}
             </div>
             <div class="trigger-foot">
@@ -583,6 +713,7 @@
           rulesDraft = null
           reqTriggerDraft = null
           triggerDirty = false
+          expandedRuleIdx = null
           savedBanner = ''
           triggerBanner = ''
           render()
@@ -633,7 +764,42 @@
             const idx = Number(el.getAttribute('data-rule-del'))
             if (!rulesDraft) return
             rulesDraft.splice(idx, 1)
-            if (rulesDraft.length === 0) rulesDraft.push({ command: '', prompt: '' })
+            if (rulesDraft.length === 0) rulesDraft.push({ command: '', prompt: '', repos: null })
+            if (expandedRuleIdx === idx) expandedRuleIdx = null
+            else if (expandedRuleIdx !== null && expandedRuleIdx > idx) expandedRuleIdx -= 1
+            triggerDirty = true
+            triggerBanner = ''
+            render()
+          }
+        })
+        document.querySelectorAll('button[data-rule-scope-toggle]').forEach((el) => {
+          el.onclick = () => {
+            const idx = Number(el.getAttribute('data-rule-scope-toggle'))
+            expandedRuleIdx = expandedRuleIdx === idx ? null : idx
+            render()
+          }
+        })
+        document.querySelectorAll('button[data-rule-repos-all]').forEach((el) => {
+          el.onclick = () => {
+            const idx = Number(el.getAttribute('data-rule-repos-all'))
+            if (!rulesDraft || !rulesDraft[idx]) return
+            rulesDraft[idx].repos = null
+            triggerDirty = true
+            triggerBanner = ''
+            render()
+          }
+        })
+        document.querySelectorAll('input[data-rule-repo]').forEach((el) => {
+          el.onchange = () => {
+            const idx = Number(el.getAttribute('data-rule-repo'))
+            const repo = el.value
+            if (!rulesDraft || !rulesDraft[idx] || !repo) return
+            const cur = Array.isArray(rulesDraft[idx].repos) ? [...rulesDraft[idx].repos] : []
+            const lower = repo.toLowerCase()
+            const next = el.checked
+              ? (cur.some((x) => x.toLowerCase() === lower) ? cur : [...cur, repo])
+              : cur.filter((x) => x.toLowerCase() !== lower)
+            rulesDraft[idx].repos = next.length > 0 ? next : null
             triggerDirty = true
             triggerBanner = ''
             render()
@@ -643,7 +809,7 @@
           btnAddRule.onclick = () => {
             if (!rulesDraft) rulesDraft = []
             if (rulesDraft.length >= 20) return
-            rulesDraft.push({ command: '', prompt: '' })
+            rulesDraft.push({ command: '', prompt: '', repos: null })
             triggerDirty = true
             triggerBanner = ''
             render()
@@ -660,9 +826,14 @@
         if (btnSaveTrig) {
           btnSaveTrig.onclick = () => {
             const cleaned = (rulesDraft || [])
-              .map((r) => ({ command: String(r.command || '').trim(), prompt: String(r.prompt || '').trim() }))
+              .map((r) => ({
+                command: String(r.command || '').trim(),
+                prompt: String(r.prompt || '').trim(),
+                repos: Array.isArray(r.repos) && r.repos.length > 0 ? r.repos : null,
+              }))
               .filter((r) => r.command.length > 0)
             triggerDirty = false
+            expandedRuleIdx = null
             triggerBanner = cleaned.length > 0
               ? t(`已保存 @${activeBot.botHandle} 的 ${cleaned.length} 条指派指令`, `Saved ${cleaned.length} command rules for @${activeBot.botHandle}`)
               : t(`已清空自定义指令，恢复 @${activeBot.botHandle} 默认`, `Cleared custom rules; restored @${activeBot.botHandle} default`)
@@ -679,6 +850,7 @@
             rulesDraft = null
             reqTriggerDraft = null
             triggerDirty = false
+            expandedRuleIdx = null
             triggerBanner = t(`已恢复 @${activeBot.botHandle} 为弹窗与全局默认`, `Reset @${activeBot.botHandle} to defaults`)
             send({
               type: 'saveBotTrigger',
@@ -750,9 +922,9 @@
       const btnReconnect = document.getElementById('btn-reconnect')
       if (btnReconnect) btnReconnect.onclick = () => { loading = true; render(); send({ type: 'reconnect' }) }
       const btnRefresh = document.getElementById('btn-refresh')
-      if (btnRefresh) btnRefresh.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; savedBanner = ''; triggerBanner = ''; loading = true; render(); send({ type: 'load' }) }
+      if (btnRefresh) btnRefresh.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; expandedRuleIdx = null; savedBanner = ''; triggerBanner = ''; loading = true; render(); send({ type: 'load' }) }
       const btnLogout = document.getElementById('btn-logout')
-      if (btnLogout) btnLogout.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; savedBanner = ''; triggerBanner = ''; loading = true; render(); send({ type: 'logout' }) }
+      if (btnLogout) btnLogout.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; expandedRuleIdx = null; savedBanner = ''; triggerBanner = ''; loading = true; render(); send({ type: 'logout' }) }
     }
 
     if (typeof kettu !== 'undefined') {

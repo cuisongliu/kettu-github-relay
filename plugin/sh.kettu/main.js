@@ -50,7 +50,7 @@ const MAX_DELIVERY_META = 500
  *   login: string
  * }} StoredAuth
  *
- * @typedef {{ command: string; prompt: string }} BotCommandRule
+ * @typedef {{ command: string; prompt: string; repos: string[] | null }} BotCommandRule
  *
  * @typedef {{
  *   ref: import('../node_modules/@kettuai/plugin-api/index').BotChannelConnectionRef
@@ -341,7 +341,10 @@ function normalizeCommandRules(raw) {
     if (seen.has(key)) continue
     seen.add(key)
     const prompt = clip(String(item.prompt ?? '').trim(), MAX_COMMAND_PROMPT_CHARS)
-    out.push({ command, prompt })
+    const repos = Array.isArray(item.repos)
+      ? [...new Set(item.repos.map((r) => String(r).trim()).filter((r) => REPO_PATTERN.test(r)))]
+      : null
+    out.push({ command, prompt, repos: repos && repos.length > 0 ? repos : null })
     if (out.length >= MAX_COMMAND_RULES) break
   }
   return out
@@ -401,12 +404,12 @@ function resolveEffectiveCommandRules(connectionId, channelTrigger, botHandle) {
   }
   if (Object.prototype.hasOwnProperty.call(runtime.botTriggers, connectionId) && runtime.botTriggers[connectionId]) {
     const cmd = runtime.botTriggers[connectionId]
-    return { rules: [{ command: cmd, prompt: '' }], trigger: cmd, source: 'console', defaultTrigger: fallback }
+    return { rules: [{ command: cmd, prompt: '', repos: null }], trigger: cmd, source: 'console', defaultTrigger: fallback }
   }
   if (modalTrigger) {
-    return { rules: [{ command: modalTrigger, prompt: '' }], trigger: modalTrigger, source: 'channel', defaultTrigger: fallback }
+    return { rules: [{ command: modalTrigger, prompt: '', repos: null }], trigger: modalTrigger, source: 'channel', defaultTrigger: fallback }
   }
-  return { rules: fallback ? [{ command: fallback, prompt: '' }] : [], trigger: fallback, source: 'default', defaultTrigger: fallback }
+  return { rules: fallback ? [{ command: fallback, prompt: '', repos: null }] : [], trigger: fallback, source: 'default', defaultTrigger: fallback }
 }
 
 /**
@@ -719,7 +722,13 @@ function matchEntriesWithRule(delivery) {
   /** @type {Array<{ entry: BotEntry; rule: BotCommandRule | null }>} */
   const byTrigger = []
   for (const entry of all) {
-    const matched = entry.rules.find((rule) => matchesTrigger(delivery.summary, delivery.title, rule.command))
+    const matched = entry.rules.find((rule) => {
+      if (!matchesTrigger(delivery.summary, delivery.title, rule.command)) return false
+      if (Array.isArray(rule.repos) && rule.repos.length > 0) {
+        return rule.repos.some((r) => r.toLowerCase() === wantRepo)
+      }
+      return true
+    })
     if (matched) byTrigger.push({ entry, rule: matched })
   }
   if (byTrigger.length > 0) return byTrigger
