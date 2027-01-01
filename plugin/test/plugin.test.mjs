@@ -27,7 +27,8 @@ test('signed-out console detects OAuth readiness, cancelLogin, and open-console 
     fetch: () => ({ status: 200, body: JSON.stringify({ ok: true, oauthConfigured: true, appConfigured: true, appSlug: 'kettu-bot-for-github' }) }),
   })
   const openRes = await ready.hook('action.run', { action: 'open-console', locale: 'zh-CN' })
-  assert.deepEqual(openRes, { open: { view: 'status' } })
+  assert.equal(openRes, undefined)
+  assert.ok(ready.opened.some((o) => o.kind === 'view' && o.view === 'status'), 'open-console should call ui.openView("status")')
 
   await ready.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'load' } })
   assert.equal(ready.posted[0].message.snapshot.status, 'signed_out')

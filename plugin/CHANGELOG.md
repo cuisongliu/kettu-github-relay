@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1 - 2027-01-01
+
+- Fixed Search action `open-console`: calls `ui.openView('status')` (which opens the `sidebar.page` directly) instead of returning `open.view`, which Kettu reserves for `pane` views.
+
 ## 0.6.0 - 2027-01-01
 
 - **Clean plugin install (Plan A)**: Removed `page: true` from `status` so installing the plugin shows no login/status clutter on the plugin page. Moved the console to a sidebar page (`slots: sidebar.page`) plus a searchable command palette action (`open-console`).

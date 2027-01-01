@@ -1,5 +1,9 @@
 # 更新日志
 
+## 0.6.1 - 2027-01-01
+
+- 修复命令面板动作 `open-console`：改为调用 `ui.openView('status')` 直接打开左侧栏「GitHub」页面（避免宿主将 `action.run` 的 `open.view` 仅限于 `pane` 视图而报错）。
+
 ## 0.6.0 - 2027-01-01
 
 - **纯安装零打扰（方案 A）**：移除 `status` 视图的 `page: true`，安装插件不再占满插件详情页；完整控制台迁移到 **左侧栏「GitHub」页面（`sidebar.page`）** 并新增命令面板快捷入口（`open-console`）。
