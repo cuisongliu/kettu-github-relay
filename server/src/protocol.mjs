@@ -67,23 +67,30 @@ export function isBotUser(user, appSlug) {
 
 /** @param {string} text */
 export function stripCode(text) {
-  return text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`]*`/g, ' ')
+  return text
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`]*`/g, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
 }
 
 /**
+ * Extracts a Bot trigger handle from text using slash/bang commands (`/kettu <handle>`, `/<handle>`, `!<handle>`).
+ * Deliberately ignores `@user` mentions so GitHub accounts are never mistaken for Bot commands.
  * @param {string} text
  * @param {string[]} [knownHandles]
  */
 export function extractMentionHandle(text, knownHandles = []) {
   const cleaned = stripCode(text)
   for (const raw of knownHandles) {
-    const handle = raw.trim().replace(/^@/, '')
+    const handle = raw.trim().replace(/^[@/!]+/, '')
     if (!handle) continue
     const escaped = handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-    const re = new RegExp(`(?:^|[^A-Za-z0-9_-])@${escaped}(?:$|[^A-Za-z0-9_-])`, 'i')
+    const re = new RegExp(`(?:^|\\s)(?:/kettu\\s+|/|!)${escaped}(?:$|[^A-Za-z0-9_-])`, 'i')
     if (re.test(cleaned)) return handle.toLowerCase()
   }
-  const generic = /(?:^|[^A-Za-z0-9_-])@([A-Za-z0-9][A-Za-z0-9_-]{0,38})(?:$|[^A-Za-z0-9_-])/.exec(cleaned)
+  const prefixed = /(?:^|\s)\/kettu\s+([A-Za-z0-9][A-Za-z0-9_-]{0,38})(?:$|[^A-Za-z0-9_-])/i.exec(cleaned)
+  if (prefixed) return prefixed[1].toLowerCase()
+  const generic = /(?:^|\s)(?:\/|!)([A-Za-z0-9][A-Za-z0-9_-]{0,38})(?:$|[^A-Za-z0-9_-])/.exec(cleaned)
   return generic ? generic[1].toLowerCase() : null
 }
 

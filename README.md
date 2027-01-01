@@ -6,9 +6,9 @@
 
 开发计划见 [Issue #1](https://github.com/cuisongliu/kettu-github-relay/issues/1)。
 
-## 核心特性（v0.7.4）
+## 核心特性（v0.8.0）
 
-![GitHub 自建中转 Bot 概览](plugin/.kettu/screenshots/overview.png)
+![GitHub 实时助手概览](plugin/.kettu/screenshots/overview.png)
 
 - **纯安装零打扰**：安装插件时只是安装插件——插件详情页不再塞登录/状态大卡片，加载时零网络请求。
 - **侧边栏独立控制台（`sidebar.page`）+ 命令面板入口（`open-console`）**：只需用 GitHub 登录一次（零手填地址、零手填 Token），即可浏览已开放的组织/仓库并查看最近 Webhook 投递记录。
@@ -23,7 +23,7 @@
 在任意 Kettu 对话里直接复制发送下面这句话，即可自动安装最新版本：
 
 ```text
-请安装最新版本 GitHub Relay Bot 插件：https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
+请安装最新版本 GitHub 实时助手 插件：https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
 ```
 
 ### 方式二：下载 Release `.zip` 安装包导入
@@ -51,7 +51,8 @@
 
 ### 2. 将 GitHub 加入任意 Bot 的外部渠道
 - 进入目标 Bot 的 **设置 › 外部渠道 › + 连接 GitHub**。
-- **连接备注（可选）**：可留空，或填简短标签（如 `前端组`），会显示在渠道状态行。*（Kettu `connection` 模式要求至少保留 1 个静态字段，且不支持动态多选下拉；跨组织选仓统一在左侧栏「GitHub」完成。）*
+- **召唤指令（可选）**：例如填 `/bug`、`/kettu bug` 或 `!fix`；留空默认 **`/{{handle}}`**（例如 `@bug` → **`/bug`**，绝不会误 `@` 真实 GitHub 用户）。
+- **连接备注（可选）**：可留空，或填简短标签（如 `前端组`），会与召唤指令一起显示在渠道状态行。
 - 按需设置 **「谁能叫它」**（你 / 维护者 / 其他人）和 **「智能体和模型」**，点保存。
   - *说明：若尚未登录，保存校验会提示你先到左侧栏「GitHub」完成一次登录。*
 
@@ -62,8 +63,9 @@
 - 如果想临时暂停某个 Bot 而不删除渠道，把该 Bot 的仓库全部取消勾选并保存即可（插件会将其从服务端订阅中移除，不再误接消息）。
 
 ### 4. 触发与回复规则
-- 默认监听事件：`issues`、`issue_comment`、`pull_request`、`pull_request_review`、`pull_request_review_comment`、`check_run`、`workflow_run`（可在插件 **设置 › 监听事件** 中自定义）。
-- 在 Issue / PR 评论中写 `@handle` 会优先路由到对应 Bot；未点名时投递给所有订阅了该仓库的 Bot。
+- 监听事件可在插件 **设置 › 监听事件（多选）** 中直接勾选（默认全选：`issues`、`issue_comment`、`pull_request`、`pull_request_review`、`pull_request_review_comment`、`check_run`、`workflow_run`），修改后实时同步。
+- 默认使用 **`/<handle>`**（如 `/bug 排查一下`）触发对应 Bot，或使用你在渠道弹窗里自定义的口令（如 `/kettu bug`、`!fix`），自动忽略代码块与 URL 路径中的斜杠，也不会误 `@` GitHub 账号。
+- 若不想被普通评论/CI 刷屏，打开插件设置页的 **「仅含召唤指令时触发 Bot」** 开关即可。
 - 任务被接收后，GitHub App 会先回 👀（`eyes`），完成后以 `<app>[bot]` 身份回复。
 
 ### 5. 常见问题排查

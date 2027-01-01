@@ -1,4 +1,4 @@
-# GitHub 自建中转 Bot（Kettu 插件）
+# GitHub 实时助手（Kettu 插件）
 
 **纯安装零打扰、零手填地址/Token、按 Bot 独立选仓**，并完整保留 Kettu 原生「谁能叫它」与「智能体和模型」设置。
 
@@ -6,7 +6,7 @@
 
 1. **直接发 GitHub 链接给 Kettu Agent 安装最新版（推荐）**：
    ```text
-   请安装最新版本 GitHub Relay Bot 插件：https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
+   请安装最新版本 GitHub 实时助手 插件：https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
    ```
 2. **或下载 Release `.zip` 导入**：下载 [**github-relay-bot.zip**](https://github.com/cuisongliu/kettu-github-relay/releases/latest/download/github-relay-bot.zip)，在 Kettu **Marketplace（市场）› Add（添加）› From a folder or file…** 直接选中安装。
 

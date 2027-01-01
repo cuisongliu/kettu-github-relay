@@ -213,12 +213,13 @@
 
     function sourceHint(bot) {
       if (!bot) return ''
+      const trig = bot.trigger ? t(` · 召唤指令：${bot.trigger}`, ` · Trigger: ${bot.trigger}`) : ''
       if (bot.source === 'console') {
-        return bot.mode === 'all'
+        return (bot.mode === 'all'
           ? t('当前监听：全部已开放组织与仓库', 'Watching: all authorized orgs and repos')
-          : t('当前监听：已为本 Bot 独立保存（支持跨组织勾选）', 'Watching: saved per Bot (cross-org enabled)')
+          : t('当前监听：已为本 Bot 独立保存（支持跨组织勾选）', 'Watching: saved per Bot (cross-org enabled)')) + trig
       }
-      return t('当前监听：默认全部已开放组织与仓库', 'Watching: default (all authorized orgs and repos)')
+      return t('当前监听：默认全部已开放组织与仓库', 'Watching: default (all authorized orgs and repos)') + trig
     }
 
     function render() {
@@ -277,7 +278,7 @@
         ? `<div class="bot-tabs">
             ${bots.map((b) => `
               <button class="bot-pill ${activeBot && b.connectionId === activeBot.connectionId ? 'active' : ''}" data-bot="${esc(b.connectionId)}">
-                <span>@${esc(b.botHandle)}</span>
+                <span>${esc(b.trigger || `@${b.botHandle}`)}</span>
                 <span class="pill-count">${esc(b.note ? `${b.botName} · ${b.note}` : b.botName)} · ${esc(botScopeCountText(b, allRepos.length))}</span>
               </button>
             `).join('')}
