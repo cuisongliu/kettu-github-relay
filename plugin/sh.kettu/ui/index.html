@@ -54,6 +54,18 @@
     .metric { background: var(--bg-subtle, #f4f4f5); border-radius: 8px; padding: 10px 12px; }
     .metric-label { color: var(--text-secondary, #52525b); font-size: 11px; }
     .metric-val { font-size: 18px; font-weight: 600; margin-top: 2px; }
+    .global-bar {
+      margin-top: 12px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border-default, #e4e4e7);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      font-size: 12px;
+    }
+    .global-bar .sub-note { color: var(--text-secondary, #52525b); font-size: 11px; }
     .alert {
       border: 1px solid var(--danger, #dc2626);
       background: color-mix(in srgb, var(--danger, #dc2626) 8%, transparent);
@@ -506,6 +518,13 @@
             <div class="metric"><div class="metric-label">${t('已开放仓库', 'Authorized')}</div><div class="metric-val">${esc(allRepos.length)}</div></div>
             <div class="metric"><div class="metric-label">${t('离线待补发', 'Queued')}</div><div class="metric-val">${esc(snap.pendingDeliveries)}</div></div>
           </div>
+          <div class="global-bar">
+            <label class="trigger-toggle">
+              <input type="checkbox" id="global-req-trigger" ${snap.defaultRequireTrigger ? 'checked' : ''} />
+              <span>${t('全局默认：仅含指派指令时触发 Bot', 'Global default: only trigger Bots on dispatch commands')}</span>
+            </label>
+            <span class="sub-note">${t('各 Bot 可在下方单独覆盖', 'Each Bot can override below')}</span>
+          </div>
         </div>
         ${alertHtml}
         <div class="card">
@@ -701,6 +720,12 @@
 
       const btnInstall = document.getElementById('btn-install')
       if (btnInstall && snap.installUrl) btnInstall.onclick = () => send({ type: 'openUrl', url: snap.installUrl })
+      const globalReq = document.getElementById('global-req-trigger')
+      if (globalReq) {
+        globalReq.onchange = (e) => {
+          send({ type: 'saveGlobalDefaults', requireTrigger: Boolean(e.target.checked) })
+        }
+      }
       const btnReconnect = document.getElementById('btn-reconnect')
       if (btnReconnect) btnReconnect.onclick = () => { loading = true; render(); send({ type: 'reconnect' }) }
       const btnRefresh = document.getElementById('btn-refresh')

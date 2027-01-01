@@ -1,13 +1,14 @@
 // @ts-check
 
 /**
- * GitHub Live Bot plugin (v0.8.2):
+ * GitHub Live Bot plugin (v0.8.3):
  * - Clean install: no `page: true` clutter on the plugin page and zero network calls on load.
  * - Console lives in the sidebar `GitHub` page (`sidebar.page`) and command palette (`open-console`).
  * - Sign in ONCE with GitHub OAuth (zero manual URL/Token).
+ * - Global default `requireTrigger` lives inside the sidebar console (no clutter in plugin Settings).
  * - Per-Bot multi-command dispatch rules (`command` + optional `prompt`, e.g. `/bug`, `/xa`)
- *   editable both in the channel modal (initial trigger) and inline in the sidebar console, plus per-Bot `requireTrigger`.
- * - Optional global `requireTrigger` setting serves as default when a Bot has no per-Bot override.
+ *   editable both in the channel modal (initial default) and inline in the sidebar console.
+ * - Ultra-compact channel status label (`43` / `已暂停`) so host channel rows never overlap.
  * - Preserves Kettu's native **"谁能叫它" (roles)** and **"智能体和模型" (agent & model override)** controls.
  * - All Bots share ONE outbound multiplexed WebSocket to `https://regokokhxkvd.usw-1.sealos.app`.
  */
@@ -19,6 +20,7 @@ const STORAGE_BOT_REPOS_KEY = 'bot_repos'
 const STORAGE_BOT_TRIGGERS_KEY = 'bot_triggers'
 const STORAGE_BOT_COMMAND_RULES_KEY = 'bot_command_rules'
 const STORAGE_BOT_REQ_TRIGGER_KEY = 'bot_require_trigger'
+const STORAGE_GLOBAL_REQ_TRIGGER_KEY = 'default_require_trigger'
 const MAX_COMMAND_RULES = 20
 const MAX_COMMAND_PROMPT_CHARS = 1_000
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
@@ -180,10 +182,16 @@ function matchesTrigger(summary, title, trigger) {
 
 async function readRequireTriggerSetting() {
   try {
-    return (await kettu.call('settings.get', 'requireTrigger')) === true
+    return (await kettu.call('storage.get', STORAGE_GLOBAL_REQ_TRIGGER_KEY)) === true
   } catch {
     return false
   }
+}
+
+/** @param {boolean} enabled */
+async function saveGlobalRequireTrigger(enabled) {
+  runtime.requireTrigger = enabled === true
+  await kettu.call('storage.set', STORAGE_GLOBAL_REQ_TRIGGER_KEY, runtime.requireTrigger)
 }
 
 async function readEventsSetting() {
@@ -458,30 +466,41 @@ async function hostKnowsRoles(connectionId) {
 }
 
 /**
+ * Returns a super-compact label for Kettu's narrow channel row (e.g. `43`, `2`, or `已暂停`).
+ * Prevents host UI truncation/overlap against the "GitHub" channel title.
+ * @param {{ mode: 'all' | 'list'; repos: string[] }} scope
+ * @param {boolean} isZh
+ */
+function formatCompactScope(scope, isZh) {
+  if (scope.mode === 'all') {
+    return runtime.authorizedRepoCount > 0 ? String(runtime.authorizedRepoCount) : isZh ? '全部' : 'all'
+  }
+  if (scope.repos.length === 0) return isZh ? '已暂停' : 'paused'
+  return String(scope.repos.length)
+}
+
+/**
  * Builds a unique per-connection identity so Kettu allows connecting multiple Bots
- * using the same signed-in GitHub account.
+ * using the same signed-in GitHub account, while keeping `label` short enough for
+ * Kettu's channel picker row (e.g. `已连「43」`).
  * @param {StoredAuth} auth
  * @param {string} connectionId
- * @param {string} trigger
- * @param {string} note
+ * @param {string} _trigger
+ * @param {string} _note
  * @param {boolean} [isZh]
  */
-function buildIdentity(auth, connectionId, trigger, note, isZh = false) {
+function buildIdentity(auth, connectionId, _trigger, _note, isZh = false) {
   const scope = resolveEffectiveScope(connectionId)
-  const scopeLabel = formatScopeLabel(scope, isZh)
-  const appPrefix = runtime.appSlug ? `${runtime.appSlug}[bot]` : `@${auth.login}`
-  const parts = [appPrefix, trigger, note, scopeLabel].filter(Boolean)
   return {
     id: `relay:${auth.githubId || auth.login}:${connectionId}`,
-    label: clip(parts.join(' · '), 120),
+    label: formatCompactScope(scope, isZh),
   }
 }
 
-/** @param {StoredAuth} auth @param {BotEntry} entry @param {boolean} isZh */
-function buildStatusDetail(auth, entry, isZh) {
+/** @param {StoredAuth} _auth @param {BotEntry} entry @param {boolean} isZh */
+function buildStatusDetail(_auth, entry, isZh) {
   const scope = resolveEffectiveScope(entry.ref.id)
-  const parts = [`@${auth.login}`, entry.trigger, entry.note, formatScopeLabel(scope, isZh)].filter(Boolean)
-  return clip(parts.join(' · '), 180)
+  return formatCompactScope(scope, isZh)
 }
 
 /** @param {string} hostId */
@@ -789,6 +808,7 @@ async function buildBotSummaries() {
 
 async function buildConsoleSnapshot() {
   const auth = await readStoredAuth()
+  runtime.requireTrigger = await readRequireTriggerSetting()
   const bots = await buildBotSummaries()
   if (!auth) {
     let oauthConfigured = false
@@ -898,6 +918,7 @@ async function buildConsoleSnapshot() {
       installations,
       bots,
       recentEvents: Array.isArray(data.recentEvents) ? data.recentEvents : [],
+      defaultRequireTrigger: runtime.requireTrigger,
       errorMessage: null,
     }
   } catch (err) {
@@ -1373,6 +1394,8 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
     clearTimers()
     await closeSocket()
     await reportAllStatus('off', null)
+  } else if (action === 'saveGlobalDefaults') {
+    await saveGlobalRequireTrigger(Boolean(msg.requireTrigger))
   } else if (action === 'saveBotRepos') {
     const connectionId = typeof msg.connectionId === 'string' ? msg.connectionId.trim() : ''
     if (connectionId && entries.has(connectionId)) {
@@ -1439,11 +1462,6 @@ kettu.on('action.run', async ({ action }) => {
 })
 
 kettu.on('settings.changed', async ({ key }) => {
-  if (key === 'requireTrigger') {
-    runtime.requireTrigger = await readRequireTriggerSetting()
-    console.info(`Updated requireTrigger: ${runtime.requireTrigger}`)
-    return
-  }
   if (key !== 'events') return
   runtime.events = await readEventsSetting()
   console.info(`Updated subscribed events: ${runtime.events.join(', ')}`)
