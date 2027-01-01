@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.0 - 2027-01-01
+
+- **Clean plugin install (Plan A)**: Removed `page: true` from `status` so installing the plugin shows no login/status clutter on the plugin page. Moved the console to a sidebar page (`slots: sidebar.page`) plus a searchable command palette action (`open-console`).
+- **Per-Bot independent repository selection**: Replaced the single global `selected_repos` setting with `bot_repos[connectionId]`. Users can switch between connected Bots in the console and select different repositories for each Bot (or pause a Bot with 0 repos, which omits it from WS `hello.bots`).
+- **Clearer per-Bot channel status**: Updated `bots.channelStatus` and `identity.label` to reflect each Bot's active repository scope live in Kettu's External Channels list.
+- Added full bilingual usage guides in root `README.md` / `README.zh-CN.md` and `plugin/README*.md`.
+
 ## 0.5.0 - 2027-01-01
 
 - **Restored Kettu native "Who may ask" roles and "Agent & model" override controls** by using per-Bot `connection` mode with zero URL/Token fields (only an optional `repos` override that defaults to the console selection).

@@ -1,20 +1,20 @@
 // @ts-check
 
 /**
- * GitHub Relay Bot plugin (v0.5.0):
- * Best of both worlds:
- * 1. Sign in ONCE with GitHub OAuth in the plugin console (zero manual URL/Token).
- * 2. Browse & select authorized orgs/repos in the console (grouped, searchable).
- * 3. Per-Bot `connection` dialog preserves Kettu's native **"谁能叫它" (roles)** and
- *    **"智能体和模型" (agent & model override)** controls — with zero URL/Token fields
- *    (only an optional `repos` override).
- * 4. All Bots share ONE outbound multiplexed WebSocket to `https://stgxuaxuewyn.sealosbja.site`.
+ * GitHub Relay Bot plugin (v0.6.0):
+ * - Clean install: no `page: true` clutter on the plugin page and zero network calls on load.
+ * - Console lives in the sidebar `GitHub` page (`sidebar.page`) and command palette (`open-console`).
+ * - Sign in ONCE with GitHub OAuth (zero manual URL/Token).
+ * - Per-Bot independent repo selection stored in `bot_repos[connectionId]`, visually switchable
+ *   per Bot in the console (or overridden by the channel modal's optional `repos` field).
+ * - Preserves Kettu's native **"谁能叫它" (roles)** and **"智能体和模型" (agent & model override)** controls.
+ * - All Bots share ONE outbound multiplexed WebSocket to `https://stgxuaxuewyn.sealosbja.site`.
  */
 
 const CHANNEL_ID = 'github'
 const RELAY_URL = 'https://stgxuaxuewyn.sealosbja.site'
 const STORAGE_AUTH_KEY = 'oauth_session'
-const STORAGE_SELECTED_REPOS_KEY = 'selected_repos'
+const STORAGE_BOT_REPOS_KEY = 'bot_repos'
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
 const DEFAULT_EVENTS = [
   'issues',
@@ -44,7 +44,7 @@ const MAX_DELIVERY_META = 500
  *
  * @typedef {{
  *   ref: import('../node_modules/@kettuai/plugin-api/index').BotChannelConnectionRef
- *   repos: string[]
+ *   modalRepos: string[]
  *   knowsRoles: boolean
  *   identity: import('../node_modules/@kettuai/plugin-api/index').BotChannelIdentity
  * }} BotEntry
@@ -85,8 +85,10 @@ const runtime = {
   pollTimer: /** @type {ReturnType<typeof setTimeout> | null} */ (null),
   oauthPending: false,
   oauthError: /** @type {string | null} */ (null),
-  /** @type {string[] | null} Null = listen to all authorized repos; array = explicit console selection. */
-  selectedRepos: /** @type {string[] | null} */ (null),
+  /** @type {Record<string, string[] | null>} Per-connection console repo override: `null` = all authorized, `[]` = paused (0 repos). */
+  botRepos: /** @type {Record<string, string[] | null>} */ ({}),
+  /** @type {number} Last known count of authorized repos from `/v1/state` (for status display). */
+  authorizedRepoCount: 0,
 }
 
 /** @type {Map<string, BotEntry>} */
@@ -191,42 +193,77 @@ async function clearStoredAuth() {
   await kettu.call('storage.delete', STORAGE_AUTH_KEY).catch(() => {})
 }
 
-/** @returns {Promise<string[] | null>} */
-async function readSelectedRepos() {
+/** @returns {Promise<Record<string, string[] | null>>} */
+async function readBotReposMap() {
   try {
-    const raw = await kettu.call('storage.get', STORAGE_SELECTED_REPOS_KEY)
-    if (raw === null || raw === undefined) return null
-    if (Array.isArray(raw)) {
-      return [...new Set(raw.map((r) => String(r).trim()).filter((r) => REPO_PATTERN.test(r)))]
+    const raw = await kettu.call('storage.get', STORAGE_BOT_REPOS_KEY)
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      /** @type {Record<string, string[] | null>} */
+      const out = {}
+      for (const [k, v] of Object.entries(/** @type {Record<string, unknown>} */ (raw))) {
+        if (v === null) {
+          out[k] = null
+        } else if (Array.isArray(v)) {
+          out[k] = [...new Set(v.map((r) => String(r).trim()).filter((r) => REPO_PATTERN.test(r)))]
+        }
+      }
+      return out
     }
   } catch {
     // Ignore storage read failure.
   }
-  return null
+  return {}
 }
 
-/** @param {string[] | null} repos */
-async function saveSelectedRepos(repos) {
-  if (repos === null) {
-    runtime.selectedRepos = null
-    await kettu.call('storage.delete', STORAGE_SELECTED_REPOS_KEY).catch(() => {})
-    return
+/** @param {string} connectionId @param {string[] | null | undefined} repos */
+async function saveBotRepos(connectionId, repos) {
+  const next = await readBotReposMap()
+  if (repos === undefined) {
+    delete next[connectionId]
+  } else if (repos === null) {
+    next[connectionId] = null
+  } else {
+    next[connectionId] = [...new Set(repos.map((r) => String(r).trim()).filter((r) => REPO_PATTERN.test(r)))]
   }
-  const clean = [...new Set(repos.map((r) => String(r).trim()).filter((r) => REPO_PATTERN.test(r)))]
-  runtime.selectedRepos = clean
-  await kettu.call('storage.set', STORAGE_SELECTED_REPOS_KEY, clean)
+  runtime.botRepos = next
+  await kettu.call('storage.set', STORAGE_BOT_REPOS_KEY, next)
 }
 
 /**
- * Effective repos for one Bot connection:
- * - If the Bot connection explicitly lists `repos`, use those.
- * - Otherwise fall back to the plugin console's `selectedRepos` (or `[]` = all authorized).
- * @param {string[]} botRepos
- * @param {string[] | null} consoleSelected
+ * Resolves the effective repo scope for one Bot connection:
+ * 1. Explicit console selection saved in `bot_repos[connectionId]` (`null` = all, `[]` = paused, `[...]` = picked).
+ * 2. Otherwise the optional `repos` field filled in the Bot's add-channel modal.
+ * 3. Otherwise all authorized repositories.
+ * @param {string} connectionId
+ * @param {string[]} modalRepos
+ * @returns {{ mode: 'all' | 'list'; repos: string[]; source: 'console' | 'modal' | 'default' }}
  */
-function effectiveReposForEntry(botRepos, consoleSelected) {
-  if (botRepos.length > 0) return botRepos
-  return consoleSelected ?? []
+function resolveEffectiveScope(connectionId, modalRepos) {
+  if (Object.prototype.hasOwnProperty.call(runtime.botRepos, connectionId)) {
+    const saved = runtime.botRepos[connectionId]
+    if (saved === null) return { mode: 'all', repos: [], source: 'console' }
+    return { mode: 'list', repos: saved, source: 'console' }
+  }
+  if (modalRepos.length > 0) {
+    return { mode: 'list', repos: modalRepos, source: 'modal' }
+  }
+  return { mode: 'all', repos: [], source: 'default' }
+}
+
+/**
+ * @param {{ mode: 'all' | 'list'; repos: string[] }} scope
+ * @param {boolean} isZh
+ */
+function formatScopeLabel(scope, isZh) {
+  if (scope.mode === 'all') {
+    if (runtime.authorizedRepoCount > 0) {
+      return isZh ? `全部 ${runtime.authorizedRepoCount} 仓` : `all ${runtime.authorizedRepoCount} repos`
+    }
+    return isZh ? '全部已开放仓库' : 'all authorized repos'
+  }
+  if (scope.repos.length === 0) return isZh ? '已暂停（0 仓）' : 'paused (0 repos)'
+  if (scope.repos.length === 1) return scope.repos[0]
+  return isZh ? `${scope.repos[0]} 等 ${scope.repos.length} 仓` : `${scope.repos[0]} +${scope.repos.length - 1}`
 }
 
 /** @param {string} connectionId */
@@ -244,15 +281,23 @@ async function hostKnowsRoles(connectionId) {
  * using the same signed-in GitHub account.
  * @param {StoredAuth} auth
  * @param {string} connectionId
- * @param {string[]} repos
+ * @param {string[]} modalRepos
+ * @param {boolean} [isZh]
  */
-function buildIdentity(auth, connectionId, repos) {
-  const scopeLabel = repos.length === 0 ? 'console scope' : repos.length === 1 ? repos[0] : `${repos[0]} +${repos.length - 1}`
+function buildIdentity(auth, connectionId, modalRepos, isZh = false) {
+  const scope = resolveEffectiveScope(connectionId, modalRepos)
+  const scopeLabel = formatScopeLabel(scope, isZh)
   const appPrefix = runtime.appSlug ? `${runtime.appSlug}[bot]` : `@${auth.login}`
   return {
     id: `relay:${auth.githubId || auth.login}:${connectionId}`,
     label: clip(`${appPrefix} · ${scopeLabel}`, 120),
   }
+}
+
+/** @param {StoredAuth} auth @param {BotEntry} entry @param {boolean} isZh */
+function buildStatusDetail(auth, entry, isZh) {
+  const scope = resolveEffectiveScope(entry.ref.id, entry.modalRepos)
+  return clip(`@${auth.login} · ${formatScopeLabel(scope, isZh)}`, 180)
 }
 
 /** @param {string} hostId */
@@ -329,8 +374,13 @@ async function reportEntryStatus(connectionId, state, detail = null, identity = 
  * @param {string | null} detail
  */
 async function reportAllStatus(state, detail) {
+  const auth = state === 'connected' ? await readStoredAuth() : null
+  const isZh = await isAppZh()
   for (const entry of entries.values()) {
-    await reportEntryStatus(entry.ref.id, state, detail, state === 'connected' ? entry.identity : undefined)
+    const entryDetail = auth ? buildStatusDetail(auth, entry, isZh) : detail
+    const entryIdentity = auth ? buildIdentity(auth, entry.ref.id, entry.modalRepos, isZh) : undefined
+    if (entryIdentity) entry.identity = entryIdentity
+    await reportEntryStatus(entry.ref.id, state, entryDetail, entryIdentity)
   }
 }
 
@@ -363,14 +413,21 @@ async function closeSocket() {
 
 async function sendHello() {
   if (!runtime.socketId || !runtime.connected) return
-  runtime.selectedRepos = await readSelectedRepos()
-  const bots = [...entries.values()].map((entry) => ({
-    botId: entry.ref.botId,
-    handle: entry.ref.botHandle,
-    name: entry.ref.botName,
-    repos: effectiveReposForEntry(entry.repos, runtime.selectedRepos),
-    events: runtime.events,
-  }))
+  runtime.botRepos = await readBotReposMap()
+  /** @type {Array<{ botId: string; handle: string; name: string; repos: string[]; events: string[] }>} */
+  const bots = []
+  for (const entry of entries.values()) {
+    const scope = resolveEffectiveScope(entry.ref.id, entry.modalRepos)
+    // Omit paused Bots (0 selected repos) because the server treats `repos: []` as "all authorized".
+    if (scope.mode === 'list' && scope.repos.length === 0) continue
+    bots.push({
+      botId: entry.ref.botId,
+      handle: entry.ref.botHandle,
+      name: entry.ref.botName,
+      repos: scope.mode === 'all' ? [] : scope.repos,
+      events: runtime.events,
+    })
+  }
   await kettu.call('network.ws.send', {
     id: runtime.socketId,
     data: JSON.stringify({ type: 'hello', hostId: runtime.hostId, bots }),
@@ -410,7 +467,11 @@ async function connectSocket(gen) {
   clearTimers()
   const auth = await readStoredAuth()
   if (!auth) {
-    await reportAllStatus('error', 'Sign in with GitHub on GitHub Relay Console.')
+    const isZh = await isAppZh()
+    await reportAllStatus(
+      'error',
+      isZh ? '请在左侧栏「GitHub」一键登录后重连' : 'Sign in via the GitHub sidebar page first.',
+    )
     return
   }
   await reportAllStatus('connecting', null)
@@ -438,8 +499,9 @@ function matchEntries(delivery) {
   if (!eventOk) return []
 
   const all = [...entries.values()].filter((entry) => {
-    const eff = effectiveReposForEntry(entry.repos, runtime.selectedRepos)
-    return eff.length === 0 || eff.some((r) => r.toLowerCase() === wantRepo)
+    const scope = resolveEffectiveScope(entry.ref.id, entry.modalRepos)
+    if (scope.mode === 'all') return true
+    return scope.repos.some((r) => r.toLowerCase() === wantRepo)
   })
   if (all.length === 0) return []
   if (delivery.mentionHandle) {
@@ -493,8 +555,26 @@ function formatInboundText(delivery, isZh) {
   ].join('\n')
 }
 
+async function buildBotSummaries() {
+  runtime.botRepos = await readBotReposMap()
+  return [...entries.values()].map((entry) => {
+    const scope = resolveEffectiveScope(entry.ref.id, entry.modalRepos)
+    return {
+      connectionId: entry.ref.id,
+      botId: entry.ref.botId,
+      botName: entry.ref.botName,
+      botHandle: entry.ref.botHandle,
+      mode: scope.mode,
+      repos: scope.repos,
+      source: scope.source,
+      modalRepos: entry.modalRepos,
+    }
+  })
+}
+
 async function buildConsoleSnapshot() {
   const auth = await readStoredAuth()
+  const bots = await buildBotSummaries()
   if (!auth) {
     let oauthConfigured = false
     let appConfigured = false
@@ -517,7 +597,7 @@ async function buildConsoleSnapshot() {
         onlineHostIds: [],
         pendingDeliveries: 0,
         installations: [],
-        selectedRepos: null,
+        bots,
         recentEvents: [],
         errorMessage: 'Relay server unreachable',
       }
@@ -535,7 +615,7 @@ async function buildConsoleSnapshot() {
       onlineHostIds: [],
       pendingDeliveries: 0,
       installations: [],
-      selectedRepos: null,
+      bots,
       recentEvents: [],
       errorMessage: runtime.oauthError,
     }
@@ -559,7 +639,7 @@ async function buildConsoleSnapshot() {
           onlineHostIds: [],
           pendingDeliveries: 0,
           installations: [],
-          selectedRepos: null,
+          bots,
           recentEvents: [],
           errorMessage: 'Session expired. Please sign in with GitHub again.',
         }
@@ -577,14 +657,17 @@ async function buildConsoleSnapshot() {
         onlineHostIds: [],
         pendingDeliveries: 0,
         installations: [],
-        selectedRepos: null,
+        bots,
         recentEvents: [],
         errorMessage: `Relay server returned HTTP ${res.status}`,
       }
     }
     const data = res.data ?? {}
-    const selectedRepos = await readSelectedRepos()
-    runtime.selectedRepos = selectedRepos
+    const installations = Array.isArray(data.installations) ? data.installations : []
+    runtime.authorizedRepoCount = installations.reduce(
+      (sum, item) => sum + (Array.isArray(item?.repositories) ? item.repositories.length : 0),
+      0,
+    )
     return {
       status: 'ready',
       relayUrl: RELAY_URL,
@@ -597,8 +680,8 @@ async function buildConsoleSnapshot() {
       wsConnected: runtime.connected,
       onlineHostIds: Array.isArray(data.onlineHostIds) ? data.onlineHostIds : [],
       pendingDeliveries: Number(data.pendingDeliveries ?? 0),
-      installations: Array.isArray(data.installations) ? data.installations : [],
-      selectedRepos,
+      installations,
+      bots,
       recentEvents: Array.isArray(data.recentEvents) ? data.recentEvents : [],
       errorMessage: null,
     }
@@ -616,7 +699,7 @@ async function buildConsoleSnapshot() {
       onlineHostIds: [],
       pendingDeliveries: 0,
       installations: [],
-      selectedRepos: null,
+      bots,
       recentEvents: [],
       errorMessage: clip(errorMessage(err), 240),
     }
@@ -721,7 +804,7 @@ kettu.on('network.ws.open', async ({ id }) => {
   runtime.connected = true
   runtime.retryDelayMs = MIN_RETRY_MS
   await sendHello().catch((err) => console.warn(`hello failed: ${errorMessage(err)}`))
-  await reportAllStatus('connected', 'GitHub OAuth Relay WS')
+  await reportAllStatus('connected', null)
   schedulePing(runtime.generation)
 })
 
@@ -846,22 +929,36 @@ kettu.on('network.ws.error', ({ id, message }) => {
 
 kettu.on('botChannel.test', async ({ channel, connection }) => {
   if (channel !== CHANNEL_ID || !connection) return undefined
+  const isZh = await isAppZh()
   try {
     const auth = await readStoredAuth()
     if (!auth) {
-      return { ok: false, error: 'Open GitHub Relay Console and click Sign in with GitHub first.' }
+      return {
+        ok: false,
+        error: isZh
+          ? '请先在左侧栏「GitHub」页（或按 Cmd+K 搜「打开 GitHub 中转控制台」）登录一次 GitHub，再回来点保存。'
+          : 'Open the sidebar "GitHub" page (or search "Open GitHub Relay Console") and sign in once, then save again.',
+      }
     }
     const creds = await kettu.call('bots.credentials', { channel: CHANNEL_ID, connection: connection.id })
-    const repos = parseRepoList(String(creds.repos ?? ''))
+    const modalRepos = parseRepoList(String(creds.repos ?? ''))
+    runtime.botRepos = await readBotReposMap()
     const res = await fetchRelayState(auth.token)
     if (!res.ok) {
       return {
         ok: false,
-        error: res.errorCode === 'unauthorized' ? 'Session expired — sign in with GitHub again.' : `Relay returned HTTP ${res.status}.`,
+        error: res.errorCode === 'unauthorized'
+          ? (isZh ? 'GitHub 登录已失效，请在左侧栏「GitHub」页重新登录。' : 'Session expired — sign in again on the GitHub sidebar page.')
+          : `Relay returned HTTP ${res.status}.`,
       }
     }
     runtime.appSlug = typeof res.data?.appSlug === 'string' && res.data.appSlug ? res.data.appSlug : runtime.appSlug
-    return { ok: true, identity: buildIdentity(auth, connection.id, repos) }
+    const installs = Array.isArray(res.data?.installations) ? res.data.installations : []
+    runtime.authorizedRepoCount = installs.reduce(
+      (sum, item) => sum + (Array.isArray(item?.repositories) ? item.repositories.length : 0),
+      0,
+    )
+    return { ok: true, identity: buildIdentity(auth, connection.id, modalRepos, isZh) }
   } catch (err) {
     return { ok: false, error: errorMessage(err) }
   }
@@ -869,49 +966,67 @@ kettu.on('botChannel.test', async ({ channel, connection }) => {
 
 kettu.on('botChannel.start', async ({ channel, connection }) => {
   if (channel !== CHANNEL_ID || !connection) return
+  const isZh = await isAppZh()
   await reportEntryStatus(connection.id, 'connecting', null)
 
   const auth = await readStoredAuth()
   if (!auth) {
-    await reportEntryStatus(connection.id, 'error', 'Sign in with GitHub on GitHub Relay Console.')
+    await reportEntryStatus(
+      connection.id,
+      'error',
+      isZh ? '请在左侧栏「GitHub」一键登录后重连' : 'Sign in via the GitHub sidebar page first.',
+    )
     return
   }
 
   /** @type {string[]} */
-  let repos = []
+  let modalRepos = []
   try {
     const creds = await kettu.call('bots.credentials', { channel: CHANNEL_ID, connection: connection.id })
-    repos = parseRepoList(String(creds.repos ?? ''))
+    modalRepos = parseRepoList(String(creds.repos ?? ''))
   } catch (err) {
     await reportEntryStatus(connection.id, 'error', clip(errorMessage(err), 200))
     return
   }
 
   runtime.events = await readEventsSetting()
-  runtime.selectedRepos = await readSelectedRepos()
+  runtime.botRepos = await readBotReposMap()
   try {
     const check = await fetchRelayState(auth.token)
     if (!check.ok) {
       if (check.errorCode === 'unauthorized') await clearStoredAuth()
-      await reportEntryStatus(connection.id, 'error', check.errorCode === 'unauthorized' ? 'Session expired — sign in again.' : `Relay returned HTTP ${check.status}`)
+      await reportEntryStatus(
+        connection.id,
+        'error',
+        check.errorCode === 'unauthorized'
+          ? (isZh ? '登录已失效，请在左侧栏重新登录' : 'Session expired — sign in again.')
+          : `Relay returned HTTP ${check.status}`,
+      )
       return
     }
     runtime.appSlug = typeof check.data?.appSlug === 'string' && check.data.appSlug ? check.data.appSlug : runtime.appSlug
+    const installs = Array.isArray(check.data?.installations) ? check.data.installations : []
+    runtime.authorizedRepoCount = installs.reduce(
+      (sum, item) => sum + (Array.isArray(item?.repositories) ? item.repositories.length : 0),
+      0,
+    )
   } catch (err) {
     await reportEntryStatus(connection.id, 'error', clip(errorMessage(err), 200))
     return
   }
 
   const knowsRoles = await hostKnowsRoles(connection.id)
-  const identity = buildIdentity(auth, connection.id, repos)
-  entries.set(connection.id, { ref: connection, repos, knowsRoles, identity })
+  const identity = buildIdentity(auth, connection.id, modalRepos, isZh)
+  /** @type {BotEntry} */
+  const entry = { ref: connection, modalRepos, knowsRoles, identity }
+  entries.set(connection.id, entry)
   if (connection.botHandle) {
     runtime.hostId = connection.botHandle.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 64)
   }
 
   if (runtime.connected && runtime.socketId) {
     await sendHello().catch(() => {})
-    await reportEntryStatus(connection.id, 'connected', 'GitHub OAuth Relay WS', identity)
+    await reportEntryStatus(connection.id, 'connected', buildStatusDetail(auth, entry, isZh), identity)
   } else if (!runtime.socketId && runtime.reconnectTimer === null) {
     runtime.retryDelayMs = MIN_RETRY_MS
     await connectSocket(++runtime.generation)
@@ -1011,11 +1126,34 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
     clearTimers()
     await closeSocket()
     await reportAllStatus('off', null)
-  } else if (action === 'saveSelectedRepos') {
-    const next = msg.repos === null ? null : Array.isArray(msg.repos) ? msg.repos : []
-    await saveSelectedRepos(next)
-    if (runtime.connected && runtime.socketId) {
-      await sendHello().catch((err) => console.warn(`hello refresh failed: ${errorMessage(err)}`))
+  } else if (action === 'saveBotRepos') {
+    const connectionId = typeof msg.connectionId === 'string' ? msg.connectionId.trim() : ''
+    if (connectionId && entries.has(connectionId)) {
+      const next = msg.repos === null ? null : Array.isArray(msg.repos) ? msg.repos : []
+      await saveBotRepos(connectionId, next)
+      const auth = await readStoredAuth()
+      const entry = entries.get(connectionId)
+      const isZh = await isAppZh()
+      if (entry && auth && runtime.connected && runtime.socketId) {
+        const identity = buildIdentity(auth, entry.ref.id, entry.modalRepos, isZh)
+        entry.identity = identity
+        await sendHello().catch((err) => console.warn(`hello refresh failed: ${errorMessage(err)}`))
+        await reportEntryStatus(entry.ref.id, 'connected', buildStatusDetail(auth, entry, isZh), identity)
+      }
+    }
+  } else if (action === 'resetBotRepos') {
+    const connectionId = typeof msg.connectionId === 'string' ? msg.connectionId.trim() : ''
+    if (connectionId && entries.has(connectionId)) {
+      await saveBotRepos(connectionId, undefined)
+      const auth = await readStoredAuth()
+      const entry = entries.get(connectionId)
+      const isZh = await isAppZh()
+      if (entry && auth && runtime.connected && runtime.socketId) {
+        const identity = buildIdentity(auth, entry.ref.id, entry.modalRepos, isZh)
+        entry.identity = identity
+        await sendHello().catch((err) => console.warn(`hello refresh failed: ${errorMessage(err)}`))
+        await reportEntryStatus(entry.ref.id, 'connected', buildStatusDetail(auth, entry, isZh), identity)
+      }
     }
   } else if (action === 'reconnect' && entries.size > 0) {
     runtime.retryDelayMs = MIN_RETRY_MS
@@ -1024,6 +1162,13 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
 
   const snapshot = await buildConsoleSnapshot()
   await kettu.call('ui.postMessage', { type: 'state', locale, snapshot }, { view: 'status', frame })
+})
+
+kettu.on('action.run', async ({ action }) => {
+  if (action === 'open-console') {
+    return { open: { view: 'status' } }
+  }
+  return undefined
 })
 
 kettu.on('view.data', async (request) => {
@@ -1059,10 +1204,10 @@ kettu.on('view.data', async (request) => {
   const orgCounts = snap.installations
     .map((item) => `${item.accountLogin || 'unknown'} (${Array.isArray(item.repositories) ? item.repositories.length : 0})`)
     .filter(Boolean)
-  const scopeSummary =
-    snap.selectedRepos === null || snap.selectedRepos === undefined
-      ? isZh ? `全部已开放仓库（${repos.length} 个）` : `All authorized repos (${repos.length})`
-      : isZh ? `已选监听 ${snap.selectedRepos.length} / ${repos.length} 个仓库` : `Selected ${snap.selectedRepos.length} / ${repos.length} repos`
+  const botLines = snap.bots.map((bot) => {
+    const label = formatScopeLabel({ mode: bot.mode, repos: bot.repos }, isZh)
+    return `- @${bot.botHandle} (${bot.botName}): ${label}`
+  })
 
   return {
     title: snap.status === 'ready' ? (isZh ? `已登录 @${snap.userLogin}` : `Signed in as @${snap.userLogin}`) : isZh ? '中转服务异常' : 'Relay error',
@@ -1071,12 +1216,13 @@ kettu.on('view.data', async (request) => {
     fields: [
       { label: isZh ? '中转服务' : 'Relay', value: RELAY_URL, mono: true },
       { label: isZh ? '长连接状态' : 'WebSocket', value: snap.wsConnected ? (isZh ? '在线' : 'Online') : (isZh ? '未连接' : 'Offline') },
-      { label: isZh ? '监听范围' : 'Scope', value: scopeSummary },
+      { label: isZh ? '已开放仓库' : 'Authorized repos', value: String(repos.length) },
       { label: isZh ? '已绑 Bot 数' : 'Connected Bots', value: String(entries.size) },
     ],
     body: [
       snap.errorMessage ? `> ${snap.errorMessage}` : '',
       orgCounts.length > 0 ? (isZh ? `- 已开放组织：${orgCounts.join('、')}` : `- Authorized orgs: ${orgCounts.join(', ')}`) : '',
+      botLines.length > 0 ? (isZh ? `\n**各 Bot 监听范围**\n${botLines.join('\n')}` : `\n**Per-Bot scopes**\n${botLines.join('\n')}`) : '',
       snap.installUrl ? (isZh ? `- 在 GitHub 增删授权仓库：${snap.installUrl}` : `- Manage GitHub App repos: ${snap.installUrl}`) : '',
     ]
       .filter(Boolean)

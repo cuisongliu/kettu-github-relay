@@ -2,8 +2,8 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "github-relay-bot",
   "displayName": "GitHub Relay Bot",
-  "version": "0.5.0",
-  "description": "GitHub webhooks via Sealos relay with GitHub OAuth.",
+  "version": "0.6.0",
+  "description": "GitHub webhooks via Sealos relay, OAuth, per-Bot repos.",
   "author": { "name": "cuisongliu" },
   "homepage": "https://github.com/cuisongliu/kettu-github-relay",
   "repository": "https://github.com/cuisongliu/kettu-github-relay",
@@ -16,8 +16,8 @@
       "kettu": ">=0.1.98 || 0.0.0",
       "title": { "en": "GitHub Relay Bot", "zh-CN": "GitHub 自建中转 Bot" },
       "description": {
-        "en": "GitHub OAuth once, org/repo selector, native role & model settings.",
-        "zh-CN": "GitHub 一键登录一次，保留选仓、谁能叫它及智能体模型设置。"
+        "en": "Sidebar GitHub console, per-Bot repos, and native roles.",
+        "zh-CN": "侧栏 GitHub 控制台、按 Bot 选仓并保留角色模型。"
       },
       "script": "./sh.kettu/main.js",
       "api": 1,
@@ -43,8 +43,8 @@
           "shortLabel": "GH",
           "title": { "en": "GitHub", "zh-CN": "GitHub" },
           "description": {
-            "en": "Uses your signed-in GitHub account. Keeps role and model controls.",
-            "zh-CN": "复用已登录 GitHub 账号，保留「谁能叫它」与「智能体和模型」。"
+            "en": "Per-Bot repo isolation with shared OAuth login and native roles.",
+            "zh-CN": "共享一次 GitHub 登录，每个 Bot 独立选仓并保留角色与模型设置。"
           },
           "howToAsk": "@{{handle}} <task>",
           "capabilities": {
@@ -78,18 +78,18 @@
           "connection": {
             "noun": { "en": "GitHub", "zh-CN": "GitHub" },
             "help": {
-              "en": "Reuses your one-time GitHub login from the plugin console — no URL or Token needed. Leave repos empty to follow the console selection.",
-              "zh-CN": "自动复用插件控制台的 GitHub 登录态，无需再填地址或 Token。仓库留空则跟随控制台勾选范围。"
+              "en": "First sign in once from the sidebar 'GitHub' page (or search 'Open GitHub Relay Console'). Each Bot keeps its own repo selection — leave empty to pick visually per Bot in the sidebar console.",
+              "zh-CN": "首次使用请先在左侧栏「GitHub」页（或命令面板搜「打开 GitHub 中转控制台」）登录一次 GitHub。每个 Bot 独立选仓，留空即可在侧栏控制台按 Bot 分别勾选。"
             },
             "ownerIdentity": "platform",
             "fields": [
               {
                 "key": "repos",
                 "type": "string",
-                "title": { "en": "Repositories (optional)", "zh-CN": "仅监听这些仓库（可选）" },
+                "title": { "en": "Repositories for this Bot (optional)", "zh-CN": "本 Bot 监听仓库（可选）" },
                 "description": {
-                  "en": "Comma-separated owner/repo. Empty uses console selection.",
-                  "zh-CN": "逗号分隔 owner/repo；留空自动使用控制台已选仓库。"
+                  "en": "Comma-separated owner/repo. Empty uses this Bot's sidebar selection (or all authorized repos).",
+                  "zh-CN": "逗号分隔 owner/repo；留空则使用侧栏控制台为本 Bot 单独勾选的仓库（默认全部已开放仓库）。"
                 }
               }
             ]
@@ -102,11 +102,10 @@
           "kind": "custom",
           "title": { "en": "GitHub Relay Console", "zh-CN": "GitHub 中转控制台" },
           "description": {
-            "en": "Sign in with GitHub, select orgs/repos, and view live deliveries.",
-            "zh-CN": "GitHub 一键登录、按组织勾选仓库与查看实时投递。"
+            "en": "Sign in with GitHub, pick repos per Bot, and inspect live deliveries.",
+            "zh-CN": "GitHub 一键登录、按 Bot 独立勾选仓库并查看实时投递。"
           },
           "icon": "globe",
-          "page": true,
           "entry": "./sh.kettu/ui/index.html",
           "fallback": "status-detail"
         },
@@ -119,6 +118,30 @@
             "zh-CN": "不支持自定义视图时的兜底状态页。"
           },
           "icon": "globe"
+        }
+      ],
+      "actions": [
+        {
+          "id": "open-console",
+          "title": { "en": "Open GitHub Relay Console", "zh-CN": "打开 GitHub 中转控制台" },
+          "description": {
+            "en": "Sign in with GitHub, select repositories per Bot, and view deliveries.",
+            "zh-CN": "登录 GitHub、按 Bot 独立选仓并查看最近 Webhook 投递。"
+          },
+          "icon": "globe"
+        }
+      ],
+      "slots": [
+        {
+          "slot": "sidebar.page",
+          "id": "github",
+          "title": { "en": "GitHub", "zh-CN": "GitHub" },
+          "description": {
+            "en": "GitHub OAuth login, per-Bot repository selector, and delivery status.",
+            "zh-CN": "GitHub 一键登录、按 Bot 独立选仓与实时投递状态。"
+          },
+          "icon": "globe",
+          "view": "status"
         }
       ]
     }
