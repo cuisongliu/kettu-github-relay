@@ -18,8 +18,8 @@
 
 ## 数据流向披露
 
-- 插件**仅连接**公开中转域名 `https://regokokhxkvd.usw-1.sealos.app`（普通权限 `network:regokokhxkvd.usw-1.sealos.app`）。
-- **仓库内不含任何 Token、Client Secret 或私钥。** 支持任意 GitHub 账号登录，服务端按 `/user/installations` 严格隔离各自有权访问的仓库；签发可撤销随机 Token（`kgr_*`，服务端仅存 SHA-256 哈希）。
+- 插件**仅连接**公开中转域名 `https://regokokhxkvd.usw-1.sealos.app`（普通权限 `network:regokokhxkvd.usw-1.sealos.app`）；所有通过 `system.open` 打开的外部链接均严格校验为 `https://github.com/`（OAuth 仅限 `/login/oauth/authorize`）或该中转服务 HTTPS 域名。
+- **仓库内不含任何 Token、Client Secret 或私钥。** 支持任意 GitHub 账号登录，服务端按 `/user/installations` 严格隔离各自有权访问的仓库；签发可撤销随机 Token（`kgr_*`，服务端仅存 SHA-256 哈希；因 Kettu Plugin API v1 的 `settings.secret` 为只读、无脚本写入接口，动态签发的会话 Token 暂存于插件本机 `storage`）。
 - 不直接访问 `api.github.com`，不读写本机文件、不运行命令，也不经过 Kettu 云端。
 
 完整说明与自部署教程见 [../README.md](../README.md)（[English](../README.en.md) · [插件英文说明](README.en.md)）。

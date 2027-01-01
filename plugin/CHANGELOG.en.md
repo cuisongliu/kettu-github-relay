@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.12 - 2027-01-01
+
+- **Security URL validation hardening (review fix)**: Strictly restricts `data.authorizeUrl` in `beginOAuthLogin()` to `https://github.com/login/oauth/authorize` (pure-JS validator rejecting `http:`, userinfo, custom ports, backslashes, `..`, and forged suffixes — safe without the `URL` global in Kettu's sandbox); tightens `openUrl` to `https://github.com/` or the relay HTTPS origin only.
+- **Cross-reload in-flight reply persistence**: Persists `delivery_meta` (capped at 200 routed entries; filtered CI events excluded) so replies started before a plugin upgrade/reload still deliver to GitHub afterward.
+- **Docs & disclosure update**: Documented the URL allowlist and Kettu Plugin API v1's read-only `settings.secret` limitation in both READMEs (added repository `AGENTS.md`).
+
 ## 0.8.11 - 2027-01-01
 
 - Changed intentionally filtered CI event logs to info level with explicit reasons (dropping #0 suffix and reporting ack.reason to relay); documented CI event actions and failures-only filter settings in both plugin READMEs.

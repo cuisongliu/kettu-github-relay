@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.8.12 - 2027-01-01
+
+- **安全校验加固（复审修复）**：`beginOAuthLogin()` 的 `data.authorizeUrl` 严格限制为 `https://github.com/login/oauth/authorize`（纯 JS 正则校验，不依赖沙箱缺失的 `URL` 对象，拒绝 `http:`、userinfo、`@`、自定义端口、反斜杠、`..` 与伪造后缀域名）；`openUrl` 同步收紧为仅允许 `https://github.com/` 或当前中转服务 HTTPS 域名。
+- **跨重载不丢在途回复**：持久化 `delivery_meta`（上限 200 条），过滤掉的 CI 事件不落盘，确保插件升级/重载前已接收但在途未回完的 Bot 回复仍可正常发回 GitHub。
+- **说明页与规范同步**：补齐 `settings.secret` 只读限制说明与外部链接白名单披露（仓库根目录新增 `AGENTS.md`）。
+
 ## 0.8.11 - 2027-01-01
 
 - CI 过滤拦截日志改为 info 级别并写明具体原因（去掉 #0 后缀并回传中转 ack.reason）；同步补齐中英文插件 README 中的「CI 触发时机（多选）」与「CI 仅失败时触发」说明。

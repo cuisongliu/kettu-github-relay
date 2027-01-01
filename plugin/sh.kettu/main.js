@@ -1,7 +1,7 @@
 // @ts-check
 
 /**
- * GitHub Live Bot plugin (v0.8.11):
+ * GitHub Live Bot plugin (v0.8.12):
  * - Clean install: no `page: true` clutter on the plugin page and zero network calls on load.
  * - Console lives in the sidebar `GitHub` page (`sidebar.page`) and command palette (`open-console`).
  * - Sign in ONCE with GitHub OAuth (zero manual URL/Token).
@@ -15,6 +15,7 @@
 
 const CHANNEL_ID = 'github'
 const RELAY_URL = 'https://regokokhxkvd.usw-1.sealos.app'
+const RELAY_ORIGIN = RELAY_URL.replace(/\/+$/, '')
 const STORAGE_AUTH_KEY = 'oauth_session'
 const STORAGE_BOT_REPOS_KEY = 'bot_repos'
 const STORAGE_BOT_TRIGGERS_KEY = 'bot_triggers'
@@ -1422,6 +1423,41 @@ function scheduleOAuthPoll(state, sessionCode, locale, frame, attempt) {
   }, OAUTH_POLL_INTERVAL_MS)
 }
 
+/**
+ * Pure-JS strict HTTPS URL validator (Kettu's plugin sandbox does not expose the `URL` global).
+ * Rejects whitespace, backslashes, control chars, userinfo (`@`), custom ports, `..`, and forged host suffixes.
+ * @param {unknown} raw
+ * @param {string} origin
+ * @param {string} [requiredPath]
+ * @returns {string | null}
+ */
+function sanitizeExactHttpsUrl(raw, origin, requiredPath) {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (!trimmed || /[\s\\\u0000-\u001f\u007f]/.test(trimmed)) return null
+  const escapedOrigin = origin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const re = new RegExp(`^${escapedOrigin}(\\/[^?#]*)?(\\?[^#]*)?(#.*)?$`, 'i')
+  const match = re.exec(trimmed)
+  if (!match) return null
+  const pathname = match[1] || '/'
+  if (pathname.startsWith('//') || pathname.includes('..') || /%2e%2e/i.test(pathname)) return null
+  if (requiredPath && pathname !== requiredPath) return null
+  return trimmed
+}
+
+/** @param {unknown} raw */
+function sanitizeOAuthAuthorizeUrl(raw) {
+  return sanitizeExactHttpsUrl(raw, 'https://github.com', '/login/oauth/authorize')
+}
+
+/** @param {unknown} raw */
+function sanitizeAllowedExternalUrl(raw) {
+  return (
+    sanitizeExactHttpsUrl(raw, 'https://github.com') ||
+    sanitizeExactHttpsUrl(raw, RELAY_ORIGIN)
+  )
+}
+
 /** @param {string} locale @param {string | undefined} frame */
 async function beginOAuthLogin(locale, frame) {
   stopOAuthPoll()
@@ -1446,8 +1482,16 @@ async function beginOAuthLogin(locale, frame) {
     runtime.oauthError = 'Invalid OAuth start response from relay.'
     return
   }
+  const safeAuthorizeUrl = sanitizeOAuthAuthorizeUrl(data.authorizeUrl)
+  if (!safeAuthorizeUrl) {
+    console.warn('Blocked untrusted OAuth authorizeUrl from relay')
+    runtime.oauthError = isZhLocale(locale)
+      ? '已拦截异常的 GitHub 授权地址，请确认中转服务正常。'
+      : 'Blocked untrusted GitHub OAuth authorize URL from relay.'
+    return
+  }
   runtime.oauthPending = true
-  await kettu.call('system.open', String(data.authorizeUrl))
+  await kettu.call('system.open', safeAuthorizeUrl)
   scheduleOAuthPoll(String(data.state), String(data.sessionCode), locale, frame, 0)
 }
 
@@ -1849,8 +1893,13 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
   const msg = /** @type {Record<string, any>} */ (message && typeof message === 'object' ? message : {})
   const action = String(msg.type ?? 'load')
 
-  if (action === 'openUrl' && typeof msg.url === 'string' && /^https?:\/\//i.test(msg.url)) {
-    await kettu.call('system.open', msg.url)
+  if (action === 'openUrl') {
+    const safeUrl = sanitizeAllowedExternalUrl(msg.url)
+    if (!safeUrl) {
+      console.warn('Blocked untrusted external URL in openUrl')
+      return
+    }
+    await kettu.call('system.open', safeUrl)
     return
   }
 
