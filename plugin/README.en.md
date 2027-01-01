@@ -17,9 +17,9 @@ Clean passive install, one-click GitHub OAuth sign-in, **per-Bot & per-command c
    - **Only trigger on CI failures**: when enabled, only failed, timed-out, cancelled, or action-required completed runs trigger Bots; success and skipped results are silently skipped.
    - **Issue / PR event actions (multiselect)**: `issues` defaults to `opened` / `reopened` / `labeled` (ignoring noisy `status_changed` events); `pull_request` skips `labeled` / `edited` by default. With label filters enabled, `labeled` fires only when a matching label is newly added.
    - **Duplicate event debounce window (seconds, default `30`)**: coalesces burst metadata events on the same issue or PR (e.g. creating an issue with multiple labels, or commenting and closing), persisted in `storage` across reloads. Set `0` to disable; **new human comments are never suppressed**.
-6. **Multi-directive slash commands in a single comment (configurable aliases & roles in Settings)**:
-   - Defaults to **`/assign @user`**, **`/unassign @user`**, **`/label bug,p1`** (quote spaced labels like `"needs triage"`), and **`/unlabel old`**, and supports custom comma-separated aliases (e.g. `/fp, /owner`, `/tag`) plus configurable **allowed roles** (default `owner` / `maintainer`, live effect);
-   - Combine freely with multiple Bot dispatch commands (e.g. `/label bug /assign @alice /bug debug /xa review`); multiple matched rules on the same Bot merge all prompts, posts a concise receipt comment, and ops-only comments do not wake Bots.
+6. **Multi-directive slash commands (one-click presets & per-command roles in sidebar console)**:
+   - Includes 3 one-click presets (**Full GitHub preset** / **Compact EN** / **Chinese only**), defaulting to rich GitHub commands (`/assign`, `/cc`, `/owner`, `/unassign`, `/uncc`, `/label`, `/tag`, `/kind`, `/priority`, `/area`, `/unlabel`, `/remove-label`, plus Chinese aliases and `/assign me`);
+   - **Per-command allowed roles** (`owner` / `maintainer` / `other`, defaulting to `owner` / `maintainer`); combines freely with multiple Bot dispatch commands (merging prompts for the same Bot), posts a concise receipt comment, and skips waking Bots on ops-only comments.
 
 ## Data flow disclosure
 
