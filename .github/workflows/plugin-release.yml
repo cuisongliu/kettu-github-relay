@@ -123,6 +123,7 @@ jobs:
               README.zh-CN.md \
               CHANGELOG.md \
               CHANGELOG.zh-CN.md \
+              .kettu \
               assets \
               sh.kettu
           )

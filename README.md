@@ -6,7 +6,9 @@
 
 开发计划见 [Issue #1](https://github.com/cuisongliu/kettu-github-relay/issues/1)。
 
-## 核心特性（v0.7.3）
+## 核心特性（v0.7.4）
+
+![GitHub 自建中转 Bot 概览](plugin/.kettu/screenshots/overview.png)
 
 - **纯安装零打扰**：安装插件时只是安装插件——插件详情页不再塞登录/状态大卡片，加载时零网络请求。
 - **侧边栏独立控制台（`sidebar.page`）+ 命令面板入口（`open-console`）**：只需用 GitHub 登录一次（零手填地址、零手填 Token），即可浏览已开放的组织/仓库并查看最近 Webhook 投递记录。

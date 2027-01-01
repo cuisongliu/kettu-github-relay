@@ -21,6 +21,9 @@ test('manifest cleanly separates plugin install from console (Plan A)', () => {
   const connFields = ext.botChannels[0].connection.fields
   assert.equal(connFields.some((f) => f.type === 'url' || f.type === 'secret' || f.key === 'repos'), false, 'zero URL/Token/manual repo fields in connection modal')
   assert.equal(connFields[0].key, 'note')
+  const eventsSetting = ext.settings.find((s) => s.key === 'events')
+  assert.equal(eventsSetting.type, 'multiselect')
+  assert.equal(eventsSetting.options.length, 7)
 })
 
 test('signed-out console detects OAuth readiness, cancelLogin, and open-console action', async () => {

@@ -6,7 +6,9 @@ Self-hosted **GitHub App + Node.js Relay Server (Sealos App Launchpad / Docker +
 
 Tracks the development plan in [Issue #1](https://github.com/cuisongliu/kettu-github-relay/issues/1).
 
-## Highlights (v0.7.3)
+## Highlights (v0.7.4)
+
+![GitHub Relay Bot Overview](plugin/.kettu/screenshots/overview.png)
 
 - **Clean install**: Installing the plugin only installs the plugin — zero login cards on the plugin page and zero network calls on load.
 - **Sidebar console (`sidebar.page`) + Command palette action (`open-console`)**: Sign in once with GitHub OAuth (zero manual URL/Token entry), browse authorized orgs/repos, and inspect live webhook deliveries.

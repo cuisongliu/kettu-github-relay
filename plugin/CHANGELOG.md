@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.4 - 2027-01-01
+
+- Upgraded the `events` setting from a plain comma-separated string to a **`multiselect` picker** listing all 7 supported webhook events (`issues`, `issue_comment`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `check_run`, `workflow_run`) with live WS re-sync on `settings.changed`.
+- Added a custom scene preview screenshot (`plugin/.kettu/screenshots/overview.png`) and `.kettu/listing.json` with localized examples, replacing Kettu's generic placeholder card.
+
 ## 0.7.3 - 2027-01-01
 
 - Defaulted repository `README.md` to Simplified Chinese (moved English to `README.en.md`), and defaulted console UI & missing-locale fallback to `zh-CN`.

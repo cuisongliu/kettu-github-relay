@@ -1,5 +1,10 @@
 # 更新日志
 
+## 0.7.4 - 2027-01-01
+
+- 将「监听事件」设置从手填逗号文本框升级为 **`multiselect` 多选下拉**，完整列出服务端支持的 7 类事件（`issues`、`issue_comment`、`pull_request`、`pull_request_review`、`pull_request_review_comment`、`check_run`、`workflow_run`），并监听 `settings.changed` 实时同步到中转服务。
+- 新增自定义场景预览图 `plugin/.kettu/screenshots/overview.png` 与 `.kettu/listing.json`（含中英文示例与描述），替换掉 Kettu 默认的通用占位图。
+
 ## 0.7.3 - 2027-01-01
 
 - 仓库默认 `README.md` 改为简体中文（英文移至 `README.en.md`），控制台 UI 与缺失语言环境变量默认回退为 `zh-CN`。
