@@ -123,6 +123,71 @@
               }
             }
           ]
+        },
+        {
+          "key": "ciActions",
+          "type": "multiselect",
+          "default": [
+            "completed"
+          ],
+          "title": {
+            "en": "CI event actions",
+            "zh-CN": "CI 触发时机（多选）"
+          },
+          "description": {
+            "en": "Applies to check_run and workflow_run. Defaults to completed only to avoid progress noise.",
+            "zh-CN": "仅对 check_run 与 workflow_run 生效，默认只接收 completed（最终结果），避免创建/运行中刷屏。"
+          },
+          "options": [
+            {
+              "value": "completed",
+              "title": {
+                "en": "Completed",
+                "zh-CN": "已完成（completed）"
+              }
+            },
+            {
+              "value": "requested",
+              "title": {
+                "en": "Requested",
+                "zh-CN": "已请求（requested）"
+              }
+            },
+            {
+              "value": "in_progress",
+              "title": {
+                "en": "In progress",
+                "zh-CN": "运行中（in_progress）"
+              }
+            },
+            {
+              "value": "created",
+              "title": {
+                "en": "Created",
+                "zh-CN": "已创建（created）"
+              }
+            },
+            {
+              "value": "rerequested",
+              "title": {
+                "en": "Rerequested",
+                "zh-CN": "重新请求（rerequested）"
+              }
+            }
+          ]
+        },
+        {
+          "key": "ciFailuresOnly",
+          "type": "boolean",
+          "default": false,
+          "title": {
+            "en": "Only trigger on CI failures",
+            "zh-CN": "CI 仅失败时触发"
+          },
+          "description": {
+            "en": "When enabled, only failed, timed-out, cancelled, or action-required completed CI runs trigger Bots.",
+            "zh-CN": "开启后，CI 检查 / Actions 仅在失败、超时、取消或需人工介入时触发 Bot。"
+          }
         }
       ],
       "botChannels": [

@@ -32,6 +32,12 @@ test('manifest cleanly separates plugin install from console (Plan A)', () => {
   const eventsSetting = ext.settings.find((s) => s.key === 'events')
   assert.equal(eventsSetting.type, 'multiselect')
   assert.equal(eventsSetting.options.length, 7)
+  const ciActionsSetting = ext.settings.find((s) => s.key === 'ciActions')
+  assert.equal(ciActionsSetting.type, 'multiselect')
+  assert.deepEqual(ciActionsSetting.default, ['completed'])
+  const ciFailuresSetting = ext.settings.find((s) => s.key === 'ciFailuresOnly')
+  assert.equal(ciFailuresSetting.type, 'boolean')
+  assert.equal(ciFailuresSetting.default, false)
   assert.equal(ext.settings.some((s) => s.key === 'requireTrigger'), false, 'requireTrigger moved out of plugin Settings into sidebar console')
   assert.doesNotMatch(connFields[0].description['zh-CN'], /\{\{handle\}\}/, 'modal description must not leak literal {{handle}}')
 })
@@ -847,4 +853,111 @@ test('seamless reload restores active Bot connections without toggling switch an
   await reloaded.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
   await reloaded.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'load' } })
   assert.equal(reloaded.posted.at(-1).message.snapshot.bots.length, 0, 'explicitly stopped Bot must stay stopped during same run')
+})
+
+test('CI filter defaults to completed only and supports custom actions and failures-only mode', async () => {
+  let socketId = ''
+  const plugin = loadPlugin(PLUGIN_DIR, {
+    storage: AUTH_STORAGE,
+    credentials: { 'conn-bug': { trigger: '/bug' } },
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        ok: true,
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 1, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketId = socket.id
+    },
+  })
+
+  await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_BUG })
+  await plugin.emit('network.ws.open', { id: socketId })
+
+  const base = {
+    type: 'delivery',
+    installationId: 1,
+    repo: 'sealos-apps/manta',
+    number: 101,
+    title: 'CI Build',
+    labels: [],
+    commentId: null,
+    authorId: '4150905',
+    authorLogin: 'cuisongliu',
+    authorRole: 'owner',
+    fromBot: false,
+    mentionHandle: null,
+    summary: 'CI status',
+    url: 'https://github.com/sealos-apps/manta/actions/runs/1',
+    createdAt: '2027-01-01T00:00:00Z',
+  }
+
+  // Default: ciActions = ['completed'], ciFailuresOnly = false
+  for (const [deliveryId, event, action, state] of [
+    ['ci-1', 'workflow_run', 'requested', 'queued'],
+    ['ci-2', 'workflow_run', 'in_progress', 'in_progress'],
+    ['ci-3', 'check_run', 'created', 'queued'],
+    ['ci-4', 'workflow_run', 'completed', 'success'],
+    ['ci-5', 'check_run', 'completed', 'failure'],
+  ]) {
+    await plugin.emit('network.ws.message', {
+      id: socketId,
+      data: JSON.stringify({ ...base, deliveryId, event, action, state }),
+    })
+  }
+  assert.deepEqual(
+    plugin.inbounds.map((m) => m.deliveryId),
+    ['ci-4', 'ci-5'],
+    'default should only deliver completed CI events',
+  )
+
+  // Live toggle: ciFailuresOnly = true
+  plugin.setSetting('ciFailuresOnly', true)
+  await plugin.emit('settings.changed', { key: 'ciFailuresOnly' })
+  for (const [deliveryId, event, action, state] of [
+    ['ci-6', 'workflow_run', 'completed', 'success'],
+    ['ci-7', 'workflow_run', 'completed', 'skipped'],
+    ['ci-8', 'workflow_run', 'completed', 'failure'],
+    ['ci-9', 'check_run', 'completed', 'timed_out'],
+  ]) {
+    await plugin.emit('network.ws.message', {
+      id: socketId,
+      data: JSON.stringify({ ...base, deliveryId, event, action, state }),
+    })
+  }
+  assert.deepEqual(
+    plugin.inbounds.map((m) => m.deliveryId),
+    ['ci-4', 'ci-5', 'ci-8', 'ci-9'],
+    'failures-only mode should drop success/skipped completions',
+  )
+
+  // Custom actions: ['requested', 'completed'] with failuresOnly = true still drops requested
+  plugin.setSetting('ciActions', ['requested', 'completed'])
+  await plugin.emit('settings.changed', { key: 'ciActions' })
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'ci-10', event: 'workflow_run', action: 'requested', state: 'queued' }),
+  })
+  assert.equal(plugin.inbounds.length, 4, 'requested has no failure conclusion so stays dropped in failures-only mode')
+
+  // Turn failuresOnly off: custom requested now passes, in_progress remains dropped
+  plugin.setSetting('ciFailuresOnly', false)
+  await plugin.emit('settings.changed', { key: 'ciFailuresOnly' })
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'ci-11', event: 'workflow_run', action: 'requested', state: 'queued' }),
+  })
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'ci-12', event: 'workflow_run', action: 'in_progress', state: 'in_progress' }),
+  })
+  assert.deepEqual(
+    plugin.inbounds.map((m) => m.deliveryId),
+    ['ci-4', 'ci-5', 'ci-8', 'ci-9', 'ci-11'],
+  )
+
+  await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
 })
