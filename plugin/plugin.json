@@ -180,8 +180,8 @@
           ],
           "connection": {
             "noun": {
-              "en": "GitHub",
-              "zh-CN": "GitHub"
+              "en": "GitHub Live Bot",
+              "zh-CN": "GitHub 实时助手"
             },
             "help": {
               "en": "Sign in once from the sidebar 'GitHub' page, then customize each Bot's dispatch command (e.g. /bug, /xa), trigger switch, and repositories there.",

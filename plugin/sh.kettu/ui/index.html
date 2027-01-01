@@ -147,11 +147,14 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 11px;
     }
+    .repo-item:hover:not(.readonly) { border-color: var(--text-secondary, #a1a1aa); }
     .repo-item.readonly { cursor: default; opacity: 0.85; }
     .repo-item input { margin: 0; accent-color: var(--text-primary, #18181b); }
     .saved-note { color: var(--success, #16a34a); font-size: 12px; }
-    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; overflow-x: auto; display: block; }
-    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border-default, #e4e4e7); white-space: nowrap; }
+    .table-wrap { width: 100%; overflow-x: auto; margin-top: 8px; }
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border-default, #e4e4e7); white-space: nowrap; }
+    tbody tr:last-child td { border-bottom: none; }
     th { color: var(--text-secondary, #52525b); font-weight: 500; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
     .empty { color: var(--text-secondary, #71717a); font-size: 12px; padding: 8px 0; }
@@ -183,26 +186,27 @@
     .trigger-label { font-size: 12px; font-weight: 600; white-space: nowrap; }
     .rule-list { display: flex; flex-direction: column; gap: 7px; }
     .rule-row {
-      display: flex;
-      align-items: flex-start;
+      display: grid;
+      grid-template-columns: 128px minmax(0, 1fr) 34px;
+      align-items: start;
       gap: 8px;
-      flex-wrap: wrap;
     }
     .trigger-input {
-      width: 132px;
-      flex-shrink: 0;
-      padding: 6px 9px;
+      width: 100%;
+      min-height: 34px;
+      padding: 6px 10px;
       border: 1px solid var(--border-default, #d4d4d8);
       border-radius: 7px;
       background: var(--bg-surface, #fff);
       color: var(--text-primary, #18181b);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 12px;
+      line-height: 1.4;
     }
     .prompt-input {
-      flex: 1;
-      min-width: 180px;
-      padding: 6px 9px;
+      width: 100%;
+      min-height: 34px;
+      padding: 7px 10px;
       border: 1px solid var(--border-default, #d4d4d8);
       border-radius: 7px;
       background: var(--bg-surface, #fff);
@@ -210,15 +214,32 @@
       font-family: inherit;
       font-size: 12px;
       resize: vertical;
-      min-height: 31px;
-      line-height: 1.4;
+      line-height: 1.45;
+      overflow-y: auto;
     }
     .rule-remove {
-      flex-shrink: 0;
-      padding: 5px 9px;
-      font-size: 12px;
-      line-height: 1.2;
+      width: 34px;
+      height: 34px;
+      padding: 0;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 15px;
+      line-height: 1;
       color: var(--text-secondary, #52525b);
+    }
+    @media (max-width: 560px) {
+      .rule-row {
+        grid-template-columns: minmax(0, 1fr) 34px;
+        gap: 6px;
+        padding: 8px;
+        border-radius: 8px;
+        border: 1px solid var(--border-default, #e4e4e7);
+        background: var(--bg-surface, #fff);
+      }
+      .rule-row .trigger-input { grid-column: 1; grid-row: 1; }
+      .rule-row .rule-remove { grid-column: 2; grid-row: 1; }
+      .rule-row .prompt-input { grid-column: 1 / -1; grid-row: 2; min-height: 54px; }
     }
     .trigger-foot {
       display: flex;
@@ -485,7 +506,7 @@
       const events = snap.recentEvents || []
       const eventsHtml =
         events.length > 0
-          ? `<table>
+          ? `<div class="table-wrap"><table>
               <thead><tr><th>${t('事件', 'Event')}</th><th>${t('仓库', 'Repo')}</th><th>${t('作者', 'Author')}</th><th>${t('状态', 'Status')}</th></tr></thead>
               <tbody>
                 ${events.map((ev) => `<tr>
@@ -495,7 +516,7 @@
                   <td class="mono">${esc(ev.status)}</td>
                 </tr>`).join('')}
               </tbody>
-            </table>`
+            </table></div>`
           : `<div class="empty">${t('暂无 Webhook 投递记录。', 'No webhook deliveries yet.')}</div>`
 
       app.innerHTML = `

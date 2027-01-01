@@ -473,10 +473,16 @@ async function hostKnowsRoles(connectionId) {
  */
 function formatCompactScope(scope, isZh) {
   if (scope.mode === 'all') {
-    return runtime.authorizedRepoCount > 0 ? String(runtime.authorizedRepoCount) : isZh ? '全部' : 'all'
+    return runtime.authorizedRepoCount > 0
+      ? isZh
+        ? `${runtime.authorizedRepoCount} 仓`
+        : `${runtime.authorizedRepoCount} repos`
+      : isZh
+        ? '全部'
+        : 'all'
   }
   if (scope.repos.length === 0) return isZh ? '已暂停' : 'paused'
-  return String(scope.repos.length)
+  return isZh ? `${scope.repos.length} 仓` : `${scope.repos.length} repos`
 }
 
 /**
