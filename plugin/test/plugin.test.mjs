@@ -519,6 +519,24 @@ test('sidebar saveBotTrigger overrides modal command and supports mixed per-Bot 
   })
   assert.equal(JSON.parse(plugin.wsSent.at(-1).data).reaction, 'rocket')
 
+  // Progress update (`status: 'running'`) must NOT prematurely send doneReaction
+  await plugin.emit('botChannel.reply', {
+    channel: 'github',
+    connection: 'conn-bug',
+    botId: 'bot-bug',
+    botName: '你来找Bug',
+    botHandle: 'bug',
+    chatId: 'sealos-apps/manta',
+    threadId: 'sealos-apps/manta#30',
+    messageId: 'issue:30',
+    deliveryId: 'd-manta-hit',
+    replyMode: 'summary',
+    payload: { status: 'running', body: 'Still checking logs...' },
+  })
+  assert.equal(plugin.wsSent.length - beforeWsCount, 2)
+  assert.equal(JSON.parse(plugin.wsSent.at(-1).data).reaction, undefined)
+  assert.match(JSON.parse(plugin.wsSent.at(-1).data).body, /Still checking logs/)
+
   await plugin.emit('botChannel.reply', {
     channel: 'github',
     connection: 'conn-bug',
@@ -532,7 +550,7 @@ test('sidebar saveBotTrigger overrides modal command and supports mixed per-Bot 
     replyMode: 'summary',
     payload: { status: 'done', body: '收到' },
   })
-  assert.equal(plugin.wsSent.length - beforeWsCount, 2)
+  assert.equal(plugin.wsSent.length - beforeWsCount, 3)
   assert.equal(JSON.parse(plugin.wsSent.at(-1).data).reaction, '+1')
   assert.equal(JSON.parse(plugin.wsSent.at(-1).data).replaceReaction, 'rocket')
   assert.equal(JSON.parse(plugin.wsSent.at(-1).data).body, undefined)
@@ -550,7 +568,7 @@ test('sidebar saveBotTrigger overrides modal command and supports mixed per-Bot 
     replyMode: 'summary',
     payload: { status: 'done', body: 'Root cause found: missing null check.' },
   })
-  assert.equal(plugin.wsSent.length - beforeWsCount, 4)
+  assert.equal(plugin.wsSent.length - beforeWsCount, 5)
   assert.equal(JSON.parse(plugin.wsSent.at(-2).data).reaction, '+1')
   assert.match(JSON.parse(plugin.wsSent.at(-1).data).body, /Root cause found/)
 

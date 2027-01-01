@@ -304,7 +304,7 @@ export function createRelayServer(options = {}) {
       const url = new URL(req.url || '/', origin)
       const method = (req.method || 'GET').toUpperCase()
 
-      if ((url.pathname === '/' || url.pathname === '/index.html') && method === 'GET') {
+      if ((url.pathname === '/' || url.pathname === '/index.html') && (method === 'GET' || method === 'HEAD')) {
         const html = renderLandingPageHtml({
           origin,
           appConfigured: isAppConfigured(config),
@@ -317,19 +317,25 @@ export function createRelayServer(options = {}) {
           'cache-control': 'no-store',
           'x-content-type-options': 'nosniff',
         })
-        res.end(html)
+        res.end(method === 'HEAD' ? undefined : html)
         return
       }
 
-      if (url.pathname === '/health' && method === 'GET') {
-        sendJson(res, 200, {
+      if (url.pathname === '/health' && (method === 'GET' || method === 'HEAD')) {
+        const payload = {
           ok: true,
           version: RELAY_VERSION,
           runtime: 'node-sealos',
           appConfigured: isAppConfigured(config),
           oauthConfigured: isOAuthConfigured(config),
           appSlug: config.appSlug || null,
-        })
+        }
+        if (method === 'HEAD') {
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+          res.end()
+          return
+        }
+        sendJson(res, 200, payload)
         return
       }
 

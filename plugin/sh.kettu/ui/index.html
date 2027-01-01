@@ -881,6 +881,8 @@
           btnSaveLbl.onclick = () => {
             const labels = String(labelInputDraft ?? '').split(/[,，;\n\r]+/).map((s) => s.trim()).filter(Boolean)
             const mode = labelModeDraft === 'and' ? 'and' : 'or'
+            labelInputDraft = null
+            labelModeDraft = null
             labelDirty = false
             labelBanner = labels.length > 0
               ? t(`已保存 ${labels.length} 个标签（${mode === 'and' ? '且' : '或'}）`, `Saved ${labels.length} labels (${mode.toUpperCase()})`)
@@ -995,6 +997,8 @@
               }))
               .filter((r) => r.command.length > 0)
             triggerDirty = false
+            rulesDraft = null
+            reqTriggerDraft = null
             expandedRuleIdx = null
             triggerBanner = cleaned.length > 0
               ? t(`已保存 @${activeBot.botHandle} 的 ${cleaned.length} 条指派指令`, `Saved ${cleaned.length} command rules for @${activeBot.botHandle}`)
@@ -1012,6 +1016,8 @@
             rulesDraft = null
             reqTriggerDraft = null
             triggerDirty = false
+            rulesDraft = null
+            reqTriggerDraft = null
             expandedRuleIdx = null
             triggerBanner = t(`已恢复 @${activeBot.botHandle} 为弹窗与全局默认`, `Reset @${activeBot.botHandle} to defaults`)
             send({
@@ -1096,9 +1102,9 @@
       const btnReconnect = document.getElementById('btn-reconnect')
       if (btnReconnect) btnReconnect.onclick = () => { loading = true; render(); send({ type: 'reconnect' }) }
       const btnRefresh = document.getElementById('btn-refresh')
-      if (btnRefresh) btnRefresh.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; expandedRuleIdx = null; savedBanner = ''; triggerBanner = ''; loading = true; render(); send({ type: 'load' }) }
+      if (btnRefresh) btnRefresh.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; expandedRuleIdx = null; labelInputDraft = null; labelModeDraft = null; labelDirty = false; savedBanner = ''; triggerBanner = ''; labelBanner = ''; loading = true; render(); send({ type: 'load' }) }
       const btnLogout = document.getElementById('btn-logout')
-      if (btnLogout) btnLogout.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; expandedRuleIdx = null; savedBanner = ''; triggerBanner = ''; loading = true; render(); send({ type: 'logout' }) }
+      if (btnLogout) btnLogout.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; expandedRuleIdx = null; labelInputDraft = null; labelModeDraft = null; labelDirty = false; savedBanner = ''; triggerBanner = ''; labelBanner = ''; loading = true; render(); send({ type: 'logout' }) }
     }
 
     if (typeof kettu !== 'undefined') {
