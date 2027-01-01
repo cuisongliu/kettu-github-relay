@@ -1,7 +1,7 @@
 // @ts-check
 
 /**
- * GitHub Live Bot plugin (v0.8.0):
+ * GitHub Live Bot plugin (v0.8.1):
  * - Clean install: no `page: true` clutter on the plugin page and zero network calls on load.
  * - Console lives in the sidebar `GitHub` page (`sidebar.page`) and command palette (`open-console`).
  * - Sign in ONCE with GitHub OAuth (zero manual URL/Token).
@@ -1227,7 +1227,7 @@ kettu.on('view.data', async (request) => {
     return {
       title: isZh ? '未登录 GitHub' : 'Sign in with GitHub',
       subtitle: isZh ? '点下方按钮登录一次，无需填写任何地址或 Token' : 'Sign in once — no URL or token entry required',
-      icon: /** @type {'globe'} */ ('globe'),
+      icon: /** @type {'pull-request'} */ ('pull-request'),
       fields: [
         { label: isZh ? '中转服务' : 'Relay', value: RELAY_URL, mono: true },
         { label: isZh ? '登录状态' : 'Status', value: snap.oauthPending ? (isZh ? '等待浏览器授权…' : 'Waiting for browser…') : (isZh ? '未登录' : 'Signed out') },
@@ -1241,7 +1241,7 @@ kettu.on('view.data', async (request) => {
         .filter(Boolean)
         .join('\n'),
       actions: [
-        { id: 'login', label: isZh ? '用 GitHub 登录' : 'Sign in with GitHub', icon: 'globe', primary: true },
+        { id: 'login', label: isZh ? '用 GitHub 登录' : 'Sign in with GitHub', icon: 'pull-request', primary: true },
         { id: 'refresh', label: isZh ? '刷新状态' : 'Refresh', icon: 'reload' },
       ],
     }

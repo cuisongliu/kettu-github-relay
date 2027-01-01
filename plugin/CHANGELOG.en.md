@@ -1,0 +1,87 @@
+# Changelog
+
+## 0.8.1 - 2027-01-01
+
+- **New GitHub cat-ear live Bot icon**: Replaced `plugin/assets/icon.png` with a crisp `512×512` rounded PNG (GitHub dark palette, cat-ear visor bot, emerald eyes and live badge) and refreshed `plugin/.kettu/screenshots/overview.png`.
+- **Upgraded built-in `ViewIcon` glyphs**: Switched `globe` to `pull-request` across `plugin.json` (sidebar page, views, command action) and `main.js` fallback detail view.
+- **Default Chinese plugin docs**: Switched `plugin/README.md` and `plugin/CHANGELOG.md` to Simplified Chinese default (English moved to `README.en.md` and `CHANGELOG.en.md`), wrapped the install snippet to prevent horizontal overflow on Marketplace listing cards, and updated `scripts/release.sh` and `plugin-release.yml`.
+
+## 0.8.0 - 2027-01-01
+
+- **Per-Bot configurable trigger command**: Added optional `trigger` field to the Bot channel modal (e.g. `/bug`, `/kettu bug`, `!fix`; defaults to `/{{handle}}`) and updated `howToAsk` to `/{{handle}} <task>`, avoiding accidental `@user` pings on GitHub. Active triggers display in channel status rows and sidebar Bot pills.
+- **Require trigger command switch (`requireTrigger`)**: Added boolean setting in plugin Settings to drop deliveries without a matching command (ignores code blocks and URL paths).
+- **Server parser upgrade**: `server/src/protocol.mjs` now extracts `/kettu <handle>`, `/<handle>`, and `!<handle>` instead of `@handle`.
+- **Renamed plugin**: Updated localized display name to **GitHub Live Bot** / **GitHub 实时助手** and refreshed `overview.png` accordingly.
+
+## 0.7.6 - 2027-01-01
+
+- Re-publish to restore the Marketplace overview screenshot (overview.png).
+
+## 0.7.5 - 2027-01-01
+
+- Added localized `locales["zh-CN"].about` and `locales["en"].about` full descriptions to `plugin/plugin.json` per Kettu Marketplace metadata specification (not published to Marketplace).
+
+## 0.7.4 - 2027-01-01
+
+- Upgraded the `events` setting from a plain comma-separated string to a **`multiselect` picker** listing all 7 supported webhook events (`issues`, `issue_comment`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `check_run`, `workflow_run`) with live WS re-sync on `settings.changed`.
+- Added a custom scene preview screenshot (`plugin/.kettu/screenshots/overview.png`) and `.kettu/listing.json` with localized examples, replacing Kettu's generic placeholder card.
+
+## 0.7.3 - 2027-01-01
+
+- Defaulted repository `README.md` to Simplified Chinese (moved English to `README.en.md`), and defaulted console UI & missing-locale fallback to `zh-CN`.
+- Put direct GitHub URL install for Kettu Agent first in installation docs, alongside the latest Release `.zip` download link.
+- Enhanced `plugin-release.yml` so manual `workflow_dispatch` with a `version` input automatically updates `plugin.json`, `main.js` header, and bilingual changelogs, tags `v<version>`, and publishes Chinese Release notes by default; added `scripts/release.sh`.
+
+## 0.7.2 - 2027-01-01
+
+- Switched relay endpoint and network permission to the US-West Sealos deployment (`https://regokokhxkvd.usw-1.sealos.app`) for reliable GitHub webhook delivery.
+
+## 0.7.1 - 2027-01-01
+
+- Recognized the signed-in GitHub OAuth account (`delivery.authorId === auth.githubId`) as `owner` automatically on multi-tenant relays where `OWNER_GITHUB_IDS` is unset, preventing owner messages from being treated as `maintainer` or dropped on older hosts.
+- Added non-secret structured diagnostic logging for inbound deliveries, `bots.inbound` outcomes, and outbound `eyes` / comment replies.
+
+## 0.7.0 - 2027-01-01
+
+- Replaced the modal's manual `repos` text field with an optional `note` label (`Connection note`), since Kettu requires at least 1 static field on `connection` channels and does not support dynamic multi-select dropdowns inside the modal.
+- Cross-org repository selection is now 100% unified in the sidebar **GitHub** page per Bot, and any optional `note` appears in the Bot pill and channel status row.
+
+## 0.6.1 - 2027-01-01
+
+- Fixed Search action `open-console`: calls `ui.openView('status')` (which opens the `sidebar.page` directly) instead of returning `open.view`, which Kettu reserves for `pane` views.
+
+## 0.6.0 - 2027-01-01
+
+- **Clean plugin install (Plan A)**: Removed `page: true` from `status` so installing the plugin shows no login/status clutter on the plugin page. Moved the console to a sidebar page (`slots: sidebar.page`) plus a searchable command palette action (`open-console`).
+- **Per-Bot independent repository selection**: Replaced the single global `selected_repos` setting with `bot_repos[connectionId]`. Users can switch between connected Bots in the console and select different repositories for each Bot (or pause a Bot with 0 repos, which omits it from WS `hello.bots`).
+- **Clearer per-Bot channel status**: Updated `bots.channelStatus` and `identity.label` to reflect each Bot's active repository scope live in Kettu's External Channels list.
+- Added full bilingual usage guides in root `README.md` / `README.zh-CN.md` and `plugin/README*.md`.
+
+## 0.5.0 - 2027-01-01
+
+- **Restored Kettu native "Who may ask" roles and "Agent & model" override controls** by using per-Bot `connection` mode with zero URL/Token fields (only an optional `repos` override that defaults to the console selection).
+- All Bots continue sharing the single GitHub OAuth session and outbound WebSocket.
+
+## 0.4.0 - 2027-01-01
+
+- Added **org-grouped repository selector**: clearly lists every authorized organization and repository after sign-in with search, per-org select-all/clear, individual checkboxes, and **Watch all**.
+- Persists selected repos locally, immediately re-syncs WS `hello` subscriptions, and enforces local inbound filtering for unselected repos.
+- Updated `status-detail` fallback to display org counts and active listening scope.
+
+## 0.3.1 - 2027-01-01
+
+- Fixed OAuth login button staying disabled for 3 minutes when authorization failed or was closed; added **Retry GitHub sign-in** and **Cancel** actions.
+
+## 0.3.0 - 2026-12-31
+
+- Added **GitHub OAuth one-click sign-in** (Orca-style, zero manual URL/Token entry). Server verifies `OWNER_GITHUB_IDS` allowlist, issues revocable `kgr_*` session tokens stored as SHA-256 hashes, and supports immediate `/v1/auth/logout` revocation.
+- Downgraded network permission from high-risk `network.custom` to normal `network:stgxuaxuewyn.sealosbja.site` (public domain only; zero secrets in repo).
+- Updated custom console and `status-detail` fallback with **Sign in with GitHub**, waiting state, **Install / Manage Repos**, and **Sign out** actions.
+
+## 0.2.0 - 2026-12-31
+
+- Switched `botChannels` to `sharedApp: true` (one shared WebSocket across all Bots).
+
+## 0.1.0 - 2026-12-31
+
+- Initial release with Sealos / Docker Node.js relay server (`server/`).

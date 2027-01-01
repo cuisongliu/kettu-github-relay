@@ -103,7 +103,7 @@
 
 ## 发版本流程（自动改版本号与文件）
 
-- **在 GitHub 页面一键发版（推荐）**：打开仓库 **Actions › Plugin Release Package › Run workflow**，填入 `version`（如 `0.8.0`）和 `notes_zh`（中文更新说明），CI 会自动更新 `plugin/plugin.json`、`plugin/sh.kettu/main.js` 版本注释、`plugin/CHANGELOG.zh-CN.md`、`plugin/CHANGELOG.md`，提交回 `main`，打 `v0.8.0` tag，并生成带中文更新说明的 Release `.zip` 包。
+- **在 GitHub 页面一键发版（推荐）**：打开仓库 **Actions › Plugin Release Package › Run workflow**，填入 `version`（如 `0.8.1`）和 `notes_zh`（中文更新说明），CI 会自动更新 `plugin/plugin.json`、`plugin/sh.kettu/main.js` 版本注释、`plugin/CHANGELOG.md`、`plugin/CHANGELOG.en.md`，提交回 `main`，打 `v0.8.1` tag，并生成带中文更新说明的 Release `.zip` 包。
 - **本地脚本发版**：
   ```bash
   ./scripts/release.sh 0.8.0 "本次中文更新说明" "Optional English note"
@@ -117,4 +117,4 @@ cd server && npm install && npm test
 cd ../plugin && npm test
 ```
 
-插件数据流向披露见 [plugin/README.zh-CN.md](plugin/README.zh-CN.md)。
+插件数据流向披露见 [plugin/README.md](plugin/README.md)（[English](plugin/README.en.md)）。

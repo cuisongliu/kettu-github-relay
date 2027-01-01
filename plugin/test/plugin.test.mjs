@@ -18,6 +18,9 @@ test('manifest cleanly separates plugin install from console (Plan A)', () => {
   assert.equal(ext.views.some((v) => v.page === true), false, 'no view should occupy the plugin install page')
   assert.ok(ext.slots.some((s) => s.slot === 'sidebar.page' && s.view === 'status'), 'sidebar.page should open status console')
   assert.ok(ext.actions.some((a) => a.id === 'open-console'), 'open-console action should be declared')
+  assert.equal(ext.views.every((v) => v.icon === 'pull-request'), true, 'views should use pull-request icon')
+  assert.equal(ext.actions.every((a) => a.icon === 'pull-request'), true, 'actions should use pull-request icon')
+  assert.equal(ext.slots.every((s) => s.icon === 'pull-request'), true, 'slots should use pull-request icon')
   const connFields = ext.botChannels[0].connection.fields
   assert.equal(connFields.some((f) => f.type === 'url' || f.type === 'secret' || f.key === 'repos'), false, 'zero URL/Token/manual repo fields in connection modal')
   assert.equal(connFields[0].key, 'trigger')

@@ -11,11 +11,11 @@ on:
         required: false
         type: string
       notes_zh:
-        description: '本次发版中文说明（写入 CHANGELOG.zh-CN.md 与 Release 正文）'
+        description: '本次发版中文说明（写入 CHANGELOG.md 与 Release 正文）'
         required: false
         type: string
       notes_en:
-        description: 'Optional English release note (written to CHANGELOG.md)'
+        description: 'Optional English release note (written to CHANGELOG.en.md)'
         required: false
         type: string
 
@@ -66,15 +66,15 @@ jobs:
             mainSrc.replace(/GitHub (?:Relay|Live) Bot plugin \(v[0-9A-Za-z.-]+\):/, `GitHub Live Bot plugin (v${version}):`),
           )
 
-          // 3. plugin/CHANGELOG.zh-CN.md
-          const zhPath = 'plugin/CHANGELOG.zh-CN.md'
+          // 3. plugin/CHANGELOG.md (default Chinese)
+          const zhPath = 'plugin/CHANGELOG.md'
           const zh = fs.readFileSync(zhPath, 'utf8')
           if (!zh.includes(`## ${version} `)) {
             fs.writeFileSync(zhPath, zh.replace(/^# 更新日志\r?\n/, `# 更新日志\n\n## ${version} - ${date}\n\n- ${noteZh}\n`))
           }
 
-          // 4. plugin/CHANGELOG.md
-          const enPath = 'plugin/CHANGELOG.md'
+          // 4. plugin/CHANGELOG.en.md (English)
+          const enPath = 'plugin/CHANGELOG.en.md'
           const en = fs.readFileSync(enPath, 'utf8')
           if (!en.includes(`## ${version} `)) {
             fs.writeFileSync(enPath, en.replace(/^# Changelog\r?\n/, `# Changelog\n\n## ${version} - ${date}\n\n- ${noteEn}\n`))
@@ -83,13 +83,13 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add plugin/plugin.json plugin/sh.kettu/main.js plugin/CHANGELOG.zh-CN.md plugin/CHANGELOG.md
+          git add plugin/plugin.json plugin/sh.kettu/main.js plugin/CHANGELOG.md plugin/CHANGELOG.en.md
           if ! git diff --cached --quiet; then
             git commit -m "chore(release): bump plugin to v${NEXT_VERSION}"
             git push origin HEAD:main
           fi
           if ! git rev-parse "v${NEXT_VERSION}" >/dev/null 2>&1; then
-            git tag -a "v${NEXT_VERSION}" -m "GitHub Live Bot v${NEXT_VERSION}"
+            git tag -a "v${NEXT_VERSION}" -m "GitHub 实时助手 v${NEXT_VERSION}"
             git push origin "v${NEXT_VERSION}"
           fi
 
@@ -103,12 +103,12 @@ jobs:
             echo "Tag ${GITHUB_REF_NAME} does not match plugin/plugin.json version ${TAG}" >&2
             exit 1
           fi
-          if ! grep -q "^## ${VERSION} " plugin/CHANGELOG.zh-CN.md; then
-            echo "plugin/CHANGELOG.zh-CN.md is missing section '## ${VERSION} '" >&2
-            exit 1
-          fi
           if ! grep -q "^## ${VERSION} " plugin/CHANGELOG.md; then
             echo "plugin/CHANGELOG.md is missing section '## ${VERSION} '" >&2
+            exit 1
+          fi
+          if ! grep -q "^## ${VERSION} " plugin/CHANGELOG.en.md; then
+            echo "plugin/CHANGELOG.en.md is missing section '## ${VERSION} '" >&2
             exit 1
           fi
           OUT_DIR="${RUNNER_TEMP}/release"
@@ -120,9 +120,9 @@ jobs:
             zip -r "${OUT_DIR}/${ZIP_VERSIONED}" \
               plugin.json \
               README.md \
-              README.zh-CN.md \
+              README.en.md \
               CHANGELOG.md \
-              CHANGELOG.zh-CN.md \
+              CHANGELOG.en.md \
               .kettu \
               assets \
               sh.kettu
@@ -135,7 +135,7 @@ jobs:
           node - <<'NODE' > "${OUT_DIR}/NOTES.md"
           const fs = require('node:fs')
           const version = JSON.parse(fs.readFileSync('plugin/plugin.json', 'utf8')).version
-          const zh = fs.readFileSync('plugin/CHANGELOG.zh-CN.md', 'utf8')
+          const zh = fs.readFileSync('plugin/CHANGELOG.md', 'utf8')
           const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
           const startRe = new RegExp(`^## ${escaped}[^\\n]*\\n`, 'm')
           const startMatch = startRe.exec(zh)
@@ -179,12 +179,12 @@ jobs:
               "${OUT_DIR}/${{ steps.pkg.outputs.zip_latest }}" \
               "${OUT_DIR}/SHA256SUMS.txt" \
               --clobber
-            gh release edit "${TAG}" --title "GitHub Live Bot ${TAG}" --notes-file "${OUT_DIR}/NOTES.md"
+            gh release edit "${TAG}" --title "GitHub 实时助手 ${TAG}" --notes-file "${OUT_DIR}/NOTES.md"
           else
             gh release create "${TAG}" \
               "${OUT_DIR}/${{ steps.pkg.outputs.zip_versioned }}" \
               "${OUT_DIR}/${{ steps.pkg.outputs.zip_latest }}" \
               "${OUT_DIR}/SHA256SUMS.txt" \
-              --title "GitHub Live Bot ${TAG}" \
+              --title "GitHub 实时助手 ${TAG}" \
               --notes-file "${OUT_DIR}/NOTES.md"
           fi
