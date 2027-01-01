@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "github-relay-bot",
   "displayName": "GitHub Live Bot",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "description": "GitHub webhooks via Sealos relay, OAuth, per-Bot repos.",
   "author": {
     "name": "cuisongliu"
@@ -129,12 +129,12 @@
           "type": "boolean",
           "default": false,
           "title": {
-            "en": "Require trigger command",
-            "zh-CN": "仅含召唤指令时触发 Bot"
+            "en": "Require dispatch command (default)",
+            "zh-CN": "默认仅含指派指令时触发 Bot"
           },
           "description": {
-            "en": "When enabled, only events containing a Bot's trigger command (e.g. /bug) invoke it.",
-            "zh-CN": "开启后仅当标题或正文包含该 Bot 的召唤指令（如 /bug）才触发，过滤普通评论与噪音。"
+            "en": "Global default when a Bot has no override in the sidebar GitHub console (e.g. /bug, /xa).",
+            "zh-CN": "全局默认值；也可在左侧栏「GitHub」控制台为每个 Bot 单独修改指派指令（如 /bug、/xa）与开关。"
           }
         }
       ],
@@ -197,8 +197,8 @@
               "zh-CN": "GitHub"
             },
             "help": {
-              "en": "Sign in once from the sidebar 'GitHub' page (or search 'Open GitHub Relay Console'), then pick repositories across any authorized orgs per Bot there. Zero URL, Token, or manual repo typing needed.",
-              "zh-CN": "请先在左侧栏「GitHub」页（或命令面板搜「打开 GitHub 中转控制台」）登录一次 GitHub，保存后即可在左侧栏为每个 Bot 跨组织勾选仓库。无需填写地址、Token 或仓库名。"
+              "en": "Sign in once from the sidebar 'GitHub' page, then customize each Bot's dispatch command (e.g. /bug, /xa), trigger switch, and repositories there.",
+              "zh-CN": "请先在左侧栏「GitHub」页登录一次 GitHub，保存后即可在左侧栏直接修改每个 Bot 的指派指令（如 /bug、/xa）、独立开关与监听仓库。"
             },
             "ownerIdentity": "platform",
             "fields": [
@@ -206,12 +206,12 @@
                 "key": "trigger",
                 "type": "string",
                 "title": {
-                  "en": "Trigger command (optional)",
-                  "zh-CN": "召唤指令（可选）"
+                  "en": "Dispatch command (optional)",
+                  "zh-CN": "指派指令（可选）"
                 },
                 "description": {
-                  "en": "Command such as /bug, /kettu bug, or !fix. Empty defaults to /{{handle}} (never @mentions GitHub users).",
-                  "zh-CN": "例如 /bug、/kettu bug 或 !fix；留空默认 /{{handle}}（避免误 @ GitHub 用户）。"
+                  "en": "Command such as /bug, /xa, or !fix. Empty defaults to /{{handle}}. Can also be changed anytime in the sidebar GitHub page.",
+                  "zh-CN": "例如 /bug、/xa 或 !fix；留空默认 /{{handle}}。保存后也可在左侧栏「GitHub」随时修改。"
                 }
               },
               {

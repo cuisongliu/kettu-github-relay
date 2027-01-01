@@ -288,6 +288,167 @@ test('custom per-Bot trigger command routes accurately and respects requireTrigg
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
 })
 
+test('sidebar saveBotTrigger overrides modal command and supports mixed per-Bot requireTrigger', async () => {
+  let socketId = ''
+  const plugin = loadPlugin(PLUGIN_DIR, {
+    storage: AUTH_STORAGE,
+    settings: { requireTrigger: true },
+    credentials: {
+      'conn-plugin': { trigger: '/kettu plugin', note: '' },
+      'conn-bug': { trigger: '', note: '' },
+    },
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketId = socket.id
+    },
+    botsInbound: () => ({ accepted: true, action: 'routed' }),
+  })
+
+  await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_PLUGIN })
+  await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_BUG })
+  await plugin.emit('network.ws.open', { id: socketId })
+
+  // Override conn-plugin with multiple rules (`/xa` with prompt, `/raw` with EMPTY prompt) + permissive mode,
+  // keep conn-bug at `/bug` with its own prompt + strict mode.
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotTrigger',
+      connectionId: 'conn-plugin',
+      rules: [
+        { command: '/xa', prompt: '整理为需求规格与验收标准' },
+        { command: '/raw', prompt: '' },
+      ],
+      requireTrigger: false,
+    },
+  })
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotTrigger',
+      connectionId: 'conn-bug',
+      rules: [{ command: '/bug', prompt: '按根因排查并给出最小修复方案' }],
+      requireTrigger: true,
+    },
+  })
+
+  const snap = plugin.posted.at(-1).message.snapshot
+  const pluginBot = snap.bots.find((b) => b.connectionId === 'conn-plugin')
+  const bugBot = snap.bots.find((b) => b.connectionId === 'conn-bug')
+  assert.equal(pluginBot.trigger, '/xa, /raw')
+  assert.equal(pluginBot.rules.length, 2)
+  assert.equal(pluginBot.triggerSource, 'console')
+  assert.equal(pluginBot.requireTrigger, false)
+  assert.equal(bugBot.trigger, '/bug')
+  assert.equal(bugBot.requireTrigger, true)
+
+  const latestPluginStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-plugin' && s.state === 'connected')
+  assert.match(latestPluginStatus.identity.label, /\/xa, \/raw/)
+
+  const base = {
+    type: 'delivery',
+    event: 'issue_comment',
+    action: 'created',
+    installationId: 199869985,
+    repo: 'sealos-apps/manta',
+    number: 30,
+    title: 'Mixed trigger test',
+    state: 'open',
+    labels: [],
+    commentId: 1,
+    authorId: '4150905',
+    authorLogin: 'cuisongliu',
+    authorRole: 'owner',
+    fromBot: false,
+    mentionHandle: null,
+    url: 'https://github.com/sealos-apps/manta/issues/30#issuecomment-1',
+    createdAt: '2027-01-01T00:00:00Z',
+  }
+
+  // `/xa` routes strictly to conn-plugin with its prompt prepended
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'd-xa', summary: '/xa add dark mode requirement' }),
+  })
+  assert.equal(plugin.inbounds.length, 1)
+  assert.equal(plugin.inbounds[0].connection, 'conn-plugin')
+  assert.match(plugin.inbounds[0].text, /整理为需求规格与验收标准/)
+
+  // `/raw` (empty prompt) routes to conn-plugin WITHOUT an empty prompt header
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'd-raw', summary: '/raw just forward this' }),
+  })
+  assert.equal(plugin.inbounds.length, 2)
+  assert.equal(plugin.inbounds[1].connection, 'conn-plugin')
+  assert.doesNotMatch(plugin.inbounds[1].text, /指令提示词/)
+
+  // `/xa /raw` matching two rules on the SAME Bot triggers it only ONCE
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'd-both', summary: '/xa /raw combined note' }),
+  })
+  assert.equal(plugin.inbounds.length, 3)
+
+  // External user hitting `/xa` keeps owner prompt OUTSIDE <github-untrusted-content>
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'd-ext-xa', authorId: '999', authorLogin: 'guest', authorRole: 'other', summary: '/xa external idea' }),
+  })
+  assert.equal(plugin.inbounds.length, 4)
+  const extText = plugin.inbounds[3].text
+  assert.ok(extText.indexOf('整理为需求规格与验收标准') < extText.indexOf('<github-untrusted-content'))
+
+  // `/bug` routes strictly to conn-bug with `/bug` prompt
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'd-bug', summary: '/bug crash on start' }),
+  })
+  assert.equal(plugin.inbounds.length, 5)
+  assert.equal(plugin.inbounds[4].connection, 'conn-bug')
+  assert.match(plugin.inbounds[4].text, /按根因排查并给出最小修复方案/)
+
+  // Plain comment goes ONLY to permissive conn-plugin (conn-bug has requireTrigger=true)
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'd-plain', summary: 'general update comment' }),
+  })
+  assert.equal(plugin.inbounds.length, 6)
+  assert.equal(plugin.inbounds[5].connection, 'conn-plugin')
+  assert.doesNotMatch(plugin.inbounds[5].text, /指令提示词/)
+
+  // Reset conn-plugin overrides back to modal + global default
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: { type: 'saveBotTrigger', connectionId: 'conn-plugin', rules: null, requireTrigger: null },
+  })
+  const resetSnap = plugin.posted.at(-1).message.snapshot
+  const resetPlugin = resetSnap.bots.find((b) => b.connectionId === 'conn-plugin')
+  assert.equal(resetPlugin.trigger, '/kettu plugin')
+  assert.equal(resetPlugin.triggerSource, 'channel')
+  assert.equal(resetPlugin.requireTrigger, true)
+  assert.equal(resetPlugin.requireTriggerSource, 'global')
+
+  await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
+  await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
+})
+
 test('olderKettu compatibility drops bot and non-owner deliveries while allowing owner', async () => {
   let socketId = ''
   const plugin = loadPlugin(PLUGIN_DIR, {
