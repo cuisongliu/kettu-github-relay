@@ -1,7 +1,7 @@
 // @ts-check
 
 /**
- * GitHub Live Bot plugin (v0.8.4):
+ * GitHub Live Bot plugin (v0.8.5):
  * - Clean install: no `page: true` clutter on the plugin page and zero network calls on load.
  * - Console lives in the sidebar `GitHub` page (`sidebar.page`) and command palette (`open-console`).
  * - Sign in ONCE with GitHub OAuth (zero manual URL/Token).
@@ -1397,7 +1397,13 @@ kettu.on('botChannel.reply', async (event) => {
   const rawBody = String(event.payload.body ?? '').trim()
   const isAckStub = !event.payload.title && ACK_ONLY_BODY_RE.test(rawBody)
   if (runtime.doneReaction !== 'none') {
-    console.info(`Sending ${runtime.doneReaction} done reaction for ${repo}#${number}`)
+    const replaceReaction =
+      runtime.acceptedReaction !== 'none' && runtime.acceptedReaction !== runtime.doneReaction
+        ? runtime.acceptedReaction
+        : undefined
+    console.info(
+      `Sending ${runtime.doneReaction} done reaction for ${repo}#${number}${replaceReaction ? ` (replacing ${replaceReaction})` : ''}`,
+    )
     await kettu.call('network.ws.send', {
       id: runtime.socketId,
       data: JSON.stringify({
@@ -1408,6 +1414,7 @@ kettu.on('botChannel.reply', async (event) => {
         installationId,
         commentId: meta?.commentId ?? null,
         reaction: runtime.doneReaction,
+        ...(replaceReaction ? { replaceReaction } : {}),
       }),
     })
     if (isAckStub) {

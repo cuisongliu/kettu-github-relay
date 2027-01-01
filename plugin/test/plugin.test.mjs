@@ -534,6 +534,7 @@ test('sidebar saveBotTrigger overrides modal command and supports mixed per-Bot 
   })
   assert.equal(plugin.wsSent.length - beforeWsCount, 2)
   assert.equal(JSON.parse(plugin.wsSent.at(-1).data).reaction, '+1')
+  assert.equal(JSON.parse(plugin.wsSent.at(-1).data).replaceReaction, 'rocket')
   assert.equal(JSON.parse(plugin.wsSent.at(-1).data).body, undefined)
 
   await plugin.emit('botChannel.reply', {

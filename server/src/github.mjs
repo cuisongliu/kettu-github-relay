@@ -316,6 +316,49 @@ export async function addAppReaction({ appId, privateKeyPem, installationId, rep
 }
 
 /**
+ * Removes this GitHub App bot's own previous reaction(s) matching `content` from an issue or comment.
+ * Never touches reactions added by human users or other bots.
+ * @param {{ appId: string; privateKeyPem: string; installationId: number; repo: string; number: number; commentId?: number | null; content: string; appSlug?: string | null; apiBase?: string }} params
+ */
+export async function removeAppReaction({ appId, privateKeyPem, installationId, repo, number, commentId, content, appSlug, apiBase }) {
+  const emoji = String(content ?? '').trim()
+  if (!ALLOWED_REACTIONS.has(emoji)) return
+  const base = normalizeApiBase(apiBase)
+  const token = await getInstallationToken({ appId, privateKeyPem, installationId, apiBase: base })
+  const path = commentId
+    ? `/repos/${repo}/issues/comments/${commentId}/reactions`
+    : `/repos/${repo}/issues/${number}/reactions`
+  const listRes = await fetch(`${base}${path}?per_page=100`, {
+    method: 'GET',
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: 'application/vnd.github+json',
+      'x-github-api-version': API_VERSION,
+      'user-agent': USER_AGENT,
+    },
+  })
+  if (!listRes.ok) return
+  const items = await listRes.json().catch(() => [])
+  if (!Array.isArray(items)) return
+  const expectedLogin = appSlug ? `${appSlug}[bot]`.toLowerCase() : null
+  for (const item of items) {
+    if (!item || item.content !== emoji || !item.id) continue
+    const login = String(item.user?.login ?? '').toLowerCase()
+    const isSelf = expectedLogin ? login === expectedLogin : item.user?.type === 'Bot'
+    if (!isSelf) continue
+    await fetch(`${base}${path}/${item.id}`, {
+      method: 'DELETE',
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: 'application/vnd.github+json',
+        'x-github-api-version': API_VERSION,
+        'user-agent': USER_AGENT,
+      },
+    }).catch(() => {})
+  }
+}
+
+/**
  * Backwards-compatible helper for adding an `eyes` reaction.
  * @param {{ appId: string; privateKeyPem: string; installationId: number; repo: string; number: number; commentId?: number | null; apiBase?: string }} params
  */

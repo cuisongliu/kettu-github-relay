@@ -14,6 +14,7 @@ import {
 import {
   ALLOWED_REACTIONS,
   addAppReaction,
+  removeAppReaction,
   exchangeManifestCode,
   exchangeOAuthCode,
   fetchGitHubUser,
@@ -249,6 +250,7 @@ export function createRelayServer(options = {}) {
         }
         try {
           const reqReaction = typeof data.reaction === 'string' ? data.reaction.trim() : ''
+          const replaceReaction = typeof data.replaceReaction === 'string' ? data.replaceReaction.trim() : ''
           if (reqReaction && ALLOWED_REACTIONS.has(reqReaction)) {
             await addAppReaction({
               appId: config.appId,
@@ -260,6 +262,19 @@ export function createRelayServer(options = {}) {
               content: reqReaction,
               apiBase: config.githubApiBase,
             })
+            if (replaceReaction && replaceReaction !== reqReaction && ALLOWED_REACTIONS.has(replaceReaction)) {
+              await removeAppReaction({
+                appId: config.appId,
+                privateKeyPem: config.privateKeyPem,
+                installationId,
+                repo,
+                number: num,
+                commentId: typeof data.commentId === 'number' ? data.commentId : null,
+                content: replaceReaction,
+                appSlug: config.appSlug,
+                apiBase: config.githubApiBase,
+              }).catch(() => {})
+            }
           } else if (typeof data.body === 'string' && data.body.trim()) {
             await postAppComment({
               appId: config.appId,
