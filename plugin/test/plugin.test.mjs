@@ -29,9 +29,8 @@ test('manifest cleanly separates plugin install from console (Plan A)', () => {
   const eventsSetting = ext.settings.find((s) => s.key === 'events')
   assert.equal(eventsSetting.type, 'multiselect')
   assert.equal(eventsSetting.options.length, 7)
-  const reqTrigger = ext.settings.find((s) => s.key === 'requireTrigger')
-  assert.equal(reqTrigger.type, 'boolean')
-  assert.equal(reqTrigger.default, false)
+  assert.equal(ext.settings.some((s) => s.key === 'requireTrigger'), false, 'requireTrigger moved out of plugin Settings into sidebar console')
+  assert.doesNotMatch(connFields[0].description['zh-CN'], /\{\{handle\}\}/, 'modal description must not leak literal {{handle}}')
 })
 
 test('signed-out console detects OAuth readiness, cancelLogin, and open-console action', async () => {
@@ -78,7 +77,7 @@ test('per-Bot connection mode reuses shared OAuth login without URL/Token fields
   assert.equal(r1.ok, true)
   assert.equal(r2.ok, true)
   assert.notEqual(r1.identity.id, r2.identity.id)
-  assert.match(r1.identity.label, /插件组/)
+  assert.equal(r1.identity.label, '3')
 })
 
 test('different Bots select cross-org repositories independently over one shared WS', async () => {
@@ -197,12 +196,11 @@ test('different Bots select cross-org repositories independently over one shared
   })
   assert.equal(JSON.parse(plugin.wsSent.at(-1).data).reaction, 'eyes')
 
-  // Verify channelStatus reports per-Bot scope + note
+  // Verify compact channelStatus labels prevent host row overlap
   const latestPluginStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-plugin' && s.state === 'connected')
   const latestBugStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-bug' && s.state === 'connected')
-  assert.match(latestPluginStatus.identity.label, /跨组织/)
-  assert.match(latestPluginStatus.identity.label, /sealos-apps\/manta/)
-  assert.match(latestBugStatus.identity.label, /已暂停|paused/i)
+  assert.equal(latestPluginStatus.identity.label, '2')
+  assert.match(latestBugStatus.identity.label, /^(已暂停|paused)$/)
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
@@ -211,8 +209,7 @@ test('different Bots select cross-org repositories independently over one shared
 test('custom per-Bot trigger command routes accurately and respects requireTrigger', async () => {
   let socketId = ''
   const plugin = loadPlugin(PLUGIN_DIR, {
-    storage: AUTH_STORAGE,
-    settings: { requireTrigger: true },
+    storage: { ...AUTH_STORAGE, default_require_trigger: true },
     credentials: {
       'conn-plugin': { trigger: '/kettu plugin', note: '' },
       'conn-bug': { trigger: '', note: '' },
@@ -278,11 +275,11 @@ test('custom per-Bot trigger command routes accurately and respects requireTrigg
   assert.equal(plugin.inbounds.length, 2)
   assert.equal(plugin.inbounds[1].connection, 'conn-plugin')
 
-  // Verify channelStatus labels carry active trigger commands
+  // Verify compact channelStatus labels remain short
   const latestPluginStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-plugin' && s.state === 'connected')
   const latestBugStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-bug' && s.state === 'connected')
-  assert.match(latestPluginStatus.identity.label, /\/kettu plugin/)
-  assert.match(latestBugStatus.identity.label, /\/bug/)
+  assert.equal(latestPluginStatus.identity.label, '1')
+  assert.equal(latestBugStatus.identity.label, '1')
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
@@ -291,8 +288,7 @@ test('custom per-Bot trigger command routes accurately and respects requireTrigg
 test('sidebar saveBotTrigger overrides modal command and supports mixed per-Bot requireTrigger', async () => {
   let socketId = ''
   const plugin = loadPlugin(PLUGIN_DIR, {
-    storage: AUTH_STORAGE,
-    settings: { requireTrigger: true },
+    storage: { ...AUTH_STORAGE, default_require_trigger: true },
     credentials: {
       'conn-plugin': { trigger: '/kettu plugin', note: '' },
       'conn-bug': { trigger: '', note: '' },
@@ -356,7 +352,7 @@ test('sidebar saveBotTrigger overrides modal command and supports mixed per-Bot 
   assert.equal(bugBot.requireTrigger, true)
 
   const latestPluginStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-plugin' && s.state === 'connected')
-  assert.match(latestPluginStatus.identity.label, /\/xa, \/raw/)
+  assert.equal(latestPluginStatus.identity.label, '1')
 
   const base = {
     type: 'delivery',
@@ -444,6 +440,18 @@ test('sidebar saveBotTrigger overrides modal command and supports mixed per-Bot 
   assert.equal(resetPlugin.triggerSource, 'channel')
   assert.equal(resetPlugin.requireTrigger, true)
   assert.equal(resetPlugin.requireTriggerSource, 'global')
+
+  // Toggle global default via sidebar console (saveGlobalDefaults)
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: { type: 'saveGlobalDefaults', requireTrigger: false },
+  })
+  const afterGlobalSnap = plugin.posted.at(-1).message.snapshot
+  assert.equal(afterGlobalSnap.defaultRequireTrigger, false)
+  assert.equal(afterGlobalSnap.bots.find((b) => b.connectionId === 'conn-plugin').requireTrigger, false)
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })

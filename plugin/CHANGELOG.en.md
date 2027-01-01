@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.3 - 2027-01-01
+
+- **Moved global default switch into console**: Removed `requireTrigger` from plugin Settings and placed it inside the sidebar **GitHub** console card (`default_require_trigger`).
+- **Fixed host channel row overlap**: Shortened `identity.label` and status detail to compact repo counts (`43`, `2`, `已暂停`/`paused`) so Kettu's channel picker row never overlaps the `GitHub` label.
+- **Fixed modal default command hint**: Removed literal `{{handle}}` from `connection.fields[0].description` and renamed the field to **Default dispatch command (optional)**.
+
 ## 0.8.2 - 2027-01-01
 
 - **Inline multi-command dispatch rules & optional prompts**: Added a multi-row editor inside the sidebar **GitHub** console so each Bot can define multiple commands (e.g. `/bug`, `/xa`, `/fix`), each with its own **optional prompt** (leave empty to pass the GitHub message through as-is), plus a per-Bot **Only trigger on these commands** toggle, Save, and Reset controls. Matched prompts are prepended outside `<github-untrusted-content>`.
