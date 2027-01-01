@@ -129,14 +129,18 @@
                   : t('无需填写地址或 Token，登录一次 GitHub 即可让所有 Bot 共享实时监听。', 'Sign in once with GitHub — no manual URL or token entry required.')
             }</p>
             <div class="actions" style="justify-content:center; margin-top:16px">
-              ${!missing && !down ? `<button class="primary" id="btn-login" ${snap.oauthPending ? 'disabled' : ''}>${snap.oauthPending ? t('等待浏览器授权…', 'Waiting for browser…') : t('用 GitHub 登录', 'Sign in with GitHub')}</button>` : ''}
+              ${!missing && !down ? `<button class="primary" id="btn-login">${snap.oauthPending ? t('重新打开 GitHub 登录', 'Retry GitHub sign-in') : t('用 GitHub 登录', 'Sign in with GitHub')}</button>` : ''}
+              ${snap.oauthPending ? `<button id="btn-cancel-login">${t('取消等待', 'Cancel')}</button>` : ''}
               <button id="btn-refresh">${t('刷新', 'Refresh')}</button>
             </div>
+            ${snap.oauthPending ? `<p class="sub" style="margin-top:10px">${t('正在等待浏览器完成授权… 如关闭了网页或刚修改了回调地址，直接点「重新打开 GitHub 登录」。', 'Waiting for browser authorization… Click Retry if you closed the tab or updated Redirect URI.')}</p>` : ''}
           </div>
           ${alertHtml}
         `
         const loginBtn = document.getElementById('btn-login')
         if (loginBtn) loginBtn.onclick = () => send({ type: 'login' })
+        const cancelBtn = document.getElementById('btn-cancel-login')
+        if (cancelBtn) cancelBtn.onclick = () => send({ type: 'cancelLogin' })
         const refreshBtn = document.getElementById('btn-refresh')
         if (refreshBtn) refreshBtn.onclick = () => { loading = true; render(); send({ type: 'load' }) }
         return
