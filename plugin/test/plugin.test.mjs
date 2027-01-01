@@ -970,3 +970,127 @@ test('CI filter defaults to completed only and supports custom actions and failu
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
 })
+
+test('deliveryMeta persists across reload so in-flight replies still deliver after upgrade', async () => {
+  let socketId1 = ''
+  const firstRun = loadPlugin(PLUGIN_DIR, {
+    storage: AUTH_STORAGE,
+    credentials: { 'conn-bug': { trigger: '/bug' } },
+    botsList: () => ({
+      bots: [{ id: 'bot-bug', handle: 'bug', name: '你来找Bug', paused: false, isDefault: true, replyMode: 'summary', scope: [] }],
+      defaultBotId: 'bot-bug',
+      roles: true,
+    }),
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        ok: true,
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketId1 = socket.id
+    },
+  })
+
+  await firstRun.emit('botChannel.start', { channel: 'github', connection: CONN_BUG })
+  await firstRun.emit('network.ws.open', { id: socketId1 })
+  await firstRun.emit('network.ws.message', {
+    id: socketId1,
+    data: JSON.stringify({
+      type: 'delivery',
+      deliveryId: 'd-cross-reload',
+      event: 'issue_comment',
+      action: 'created',
+      installationId: 199869985,
+      repo: 'sealos-apps/manta',
+      number: 112,
+      title: 'Reload test',
+      state: 'open',
+      labels: [],
+      commentId: 999,
+      authorId: '4150905',
+      authorLogin: 'cuisongliu',
+      authorRole: 'owner',
+      fromBot: false,
+      mentionHandle: 'bug',
+      summary: '/bug check this',
+      url: 'https://github.com/sealos-apps/manta/issues/112#issuecomment-999',
+      createdAt: '2027-01-01T00:00:00Z',
+    }),
+  })
+  // Filtered CI event must NOT be written into delivery_meta
+  await firstRun.emit('network.ws.message', {
+    id: socketId1,
+    data: JSON.stringify({
+      type: 'delivery',
+      deliveryId: 'd-ci-skipped',
+      event: 'workflow_run',
+      action: 'in_progress',
+      installationId: 199869985,
+      repo: 'sealos-apps/manta',
+      number: 112,
+      title: 'CI',
+      state: 'in_progress',
+      labels: [],
+      commentId: null,
+      authorId: '4150905',
+      authorLogin: 'cuisongliu',
+      authorRole: 'owner',
+      fromBot: false,
+      mentionHandle: null,
+      summary: 'CI running',
+      url: 'https://github.com/sealos-apps/manta/actions/runs/1',
+      createdAt: '2027-01-01T00:00:01Z',
+    }),
+  })
+
+  const persisted = firstRun.storage.get('delivery_meta')
+  assert.ok(persisted?.['d-cross-reload'], 'routed delivery metadata must be persisted')
+  assert.equal(persisted['d-ci-skipped'], undefined, 'skipped CI events must not pollute delivery_meta')
+
+  // Simulate plugin reload/upgrade before the Bot finishes replying
+  let socketId2 = ''
+  const sentFrames = []
+  const reloaded = loadPlugin(PLUGIN_DIR, {
+    storage: Object.fromEntries(firstRun.storage.entries()),
+    credentials: { 'conn-bug': { trigger: '/bug' } },
+    botsList: () => ({
+      bots: [{ id: 'bot-bug', handle: 'bug', name: '你来找Bug', paused: false, isDefault: true, replyMode: 'summary', scope: [] }],
+      defaultBotId: 'bot-bug',
+      roles: true,
+    }),
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        ok: true,
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketId2 = socket.id
+    },
+    wsSend: (frame) => sentFrames.push(JSON.parse(frame.data)),
+  })
+
+  await reloaded.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'load' } })
+  await reloaded.emit('network.ws.open', { id: socketId2 })
+  await reloaded.emit('botChannel.reply', {
+    channel: 'github',
+    connection: 'conn-bug',
+    deliveryId: 'd-cross-reload',
+    threadId: 'sealos-apps/manta#112',
+    payload: { status: 'done', body: 'All fixed!' },
+  })
+
+  const replyFrame = sentFrames.find((f) => f.type === 'reply' && f.deliveryId === 'd-cross-reload')
+  assert.ok(replyFrame, 'reply for pre-reload delivery should still send after reload')
+  assert.equal(replyFrame.installationId, 199869985)
+  assert.equal(replyFrame.repo, 'sealos-apps/manta')
+  assert.equal(replyFrame.number, 112)
+  assert.equal(replyFrame.body, 'All fixed!')
+})
