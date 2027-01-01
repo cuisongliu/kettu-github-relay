@@ -16,30 +16,26 @@ Tracks the development plan in [Issue #1](https://github.com/cuisongliu/kettu-gi
 - **Native Kettu Bot controls preserved**: Uses `botChannels[].connection` so Kettu keeps **Who may ask (roles)** and **Agent & model** overrides per Bot, while `bots.channelStatus` shows live online status and each Bot's active repo scope right inside the channel row.
 - **Multi-tenant safe**: Any GitHub user can sign in; the server verifies `/user/installations` and strictly isolates `/v1/state`, WebSocket deliveries, and replies to each user's authorized repositories.
 
-## How to install the plugin (no `git clone`)
+## How to install the plugin
 
-### Option 1: Send the GitHub link directly to a Kettu Agent (latest version)
+### Option 1: Install from Kettu Marketplace (recommended)
 
-Paste this line in any Kettu chat:
+Open **Marketplace** in Kettu, search for **GitHub Live Bot** (`@cuisongliu/github-relay-bot`), review the permissions (`bots.bridge`, `network:regokokhxkvd.usw-1.sealos.app`, `system.open`), and click **Install**.
+
+### Option 2: Send the GitHub link directly to a Kettu Agent
+
+Paste this in any Kettu chat:
 
 ```text
-Install the latest GitHub Live Bot plugin: https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
+Install the latest GitHub Live Bot plugin:
+https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
 ```
 
-### Option 2: Download the `.zip` from Releases
+### Option 3: Download the `.zip` from Releases
 
 1. Download **`github-relay-bot.zip`** from the [latest GitHub Release](https://github.com/cuisongliu/kettu-github-relay/releases/latest/download/github-relay-bot.zip).
 2. In Kettu, open **Marketplace › Add › From a folder or file…** and pick the `.zip`.
-3. Review the permissions (`bots.bridge`, `network:regokokhxkvd.usw-1.sealos.app`, `system.open`) and click **Install**.
-
-<details>
-<summary>Option 3: Local folder install (for developers)</summary>
-
-1. `git clone https://github.com/cuisongliu/kettu-github-relay.git`
-2. Open **Marketplace › Add › From a folder or file…** and select the **`plugin/` subdirectory** (not the repo root).
-3. To update later: `git pull`, then click **Reload** in the plugin's menu.
-
-</details>
+3. Review the permissions and click **Install**.
 
 ## How to use in Kettu
 

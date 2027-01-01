@@ -318,16 +318,20 @@ export function renderLandingPageHtml({ origin, appConfigured, oauthConfigured, 
     </section>
 
     <section class="card">
-      <h2><span class="zh">安装插件（免 git clone）</span><span class="en">Install Plugin (No Clone Needed)</span></h2>
-      <p class="install-sub"><span class="zh">方式一（推荐）：复制下面这段话发给任意 Kettu Agent 即可安装最新版。</span><span class="en">Option 1 (recommended): send this link directly to a Kettu Agent.</span></p>
+      <h2><span class="zh">安装插件</span><span class="en">Install Plugin</span></h2>
+      <p class="install-sub" style="margin-bottom:10px">
+        <span class="zh">方式一（推荐）：打开 Kettu <strong>市场（Marketplace）</strong>，搜索 <strong>「GitHub 实时助手」</strong>（<code class="mono">@cuisongliu/github-relay-bot</code>）一键安装。</span>
+        <span class="en">Option 1 (recommended): open Kettu <strong>Marketplace</strong>, search for <strong>GitHub Live Bot</strong> (<code class="mono">@cuisongliu/github-relay-bot</code>), and click <strong>Install</strong>.</span>
+      </p>
+      <p class="install-sub"><span class="zh">方式二：复制下面这段话发给任意 Kettu Agent 安装最新版。</span><span class="en">Option 2: send this link directly to a Kettu Agent.</span></p>
       <div class="code-wrap">
         <pre id="install-prompt">安装最新版本 GitHub 实时助手插件：
 ${escapeHtml(PLUGIN_TREE_URL)}</pre>
         <button type="button" class="copy-btn" id="copy-btn"><span class="zh">复制</span><span class="en">Copy</span></button>
       </div>
       <p class="install-sub">
-        <span class="zh">方式二：点击上方 <strong>下载最新插件 (.zip)</strong>，在 Kettu <strong>市场 › 添加 › 从文件夹或文件…</strong> 直接导入安装。</span>
-        <span class="en">Option 2: download <strong>github-relay-bot.zip</strong> and import it via Kettu <strong>Marketplace › Add › From a folder or file…</strong>.</span>
+        <span class="zh">方式三：点击上方 <strong>下载最新插件 (.zip)</strong>，在 Kettu <strong>市场 › 添加 › 从文件夹或文件…</strong> 直接导入安装。</span>
+        <span class="en">Option 3: download <strong>github-relay-bot.zip</strong> and import it via Kettu <strong>Marketplace › Add › From a folder or file…</strong>.</span>
       </p>
     </section>
 

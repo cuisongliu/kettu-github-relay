@@ -2,15 +2,15 @@
 
 **纯安装零打扰、一键 GitHub OAuth 登录、按 Bot 独立跨组织选仓与自定义 `/指令`**，完整保留 Kettu 原生「谁能叫它」与「智能体和模型」设置。
 
-## 安装方式（免 clone）
+## 安装方式
 
-1. **直接发链接给 Kettu Agent 安装最新版（推荐）**：
-   发送下面这段话即可（[仓库插件目录](https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin)）：
+1. **从 Kettu 市场安装（推荐）**：打开 Kettu **市场（Marketplace）**，搜索 **「GitHub 实时助手」**（`@cuisongliu/github-relay-bot`）一键安装。
+2. **或发链接给 Kettu Agent 安装最新版**：
    ```text
    安装最新版本 GitHub 实时助手插件：
    https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
    ```
-2. **或下载 Release `.zip` 手动导入**：获取 [**github-relay-bot.zip**](https://github.com/cuisongliu/kettu-github-relay/releases/latest/download/github-relay-bot.zip)，在 Kettu **市场 › 添加 › 从文件夹或文件…** 选中安装。
+3. **或下载 Release `.zip` 手动导入**：获取 [**github-relay-bot.zip**](https://github.com/cuisongliu/kettu-github-relay/releases/latest/download/github-relay-bot.zip)，在 Kettu **市场 › 添加 › 从文件夹或文件…** 选中安装。
 
 ## 快速上手
 

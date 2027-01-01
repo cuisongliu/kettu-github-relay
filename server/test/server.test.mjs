@@ -547,8 +547,9 @@ test('renderLandingPageHtml shows Chinese intro, install/usage guide, escapes sl
     version: '0.1.0',
   })
   assert.match(html, /GitHub 实时助手/)
-  assert.match(html, /安装插件（免 git clone）/)
+  assert.match(html, /@cuisongliu\/github-relay-bot/)
   assert.match(html, /快速上手（4 步）/)
+  assert.doesNotMatch(html, /git clone/i)
   assert.match(html, /https:\/\/github\.com\/apps\/kettu-bot-for-github\/installations\/new/)
   assert.doesNotMatch(html, /RELAY_AUTH_TOKEN|GITHUB_WEBHOOK_SECRET|CLIENT_SECRET|PRIVATE_KEY/)
 

@@ -16,31 +16,26 @@
 - **完整保留 Kettu 原生设置**：保留 `botChannels[].connection` 模式，因此每个 Bot 都能独立配置 **「谁能叫它」** 与 **「智能体和模型」**；外部渠道列表通过 `bots.channelStatus` 实时回显每个 Bot 的在线状态与当前监听范围。
 - **多租户隔离安全**：支持公开使用；服务端按 GitHub `/user/installations` 严格隔离每个人有权访问的仓库、投递记录与回复权限。
 
-## 如何安装这个插件（免 `git clone`）
+## 如何安装这个插件
 
-### 方式一：直接发 GitHub 链接给 Kettu Agent 安装最新版（推荐）
+### 方式一：从 Kettu 市场直接安装（推荐）
 
-在任意 Kettu 对话里直接复制发送下面这句话，即可自动安装最新版本：
+打开 Kettu **市场（Marketplace）**，搜索 **「GitHub 实时助手」**（`@cuisongliu/github-relay-bot`），核对权限卡片（`bots.bridge`、`network:regokokhxkvd.usw-1.sealos.app`、`system.open`）后一键安装。
+
+### 方式二：发链接给 Kettu Agent 安装最新版
+
+在任意 Kettu 对话里直接复制发送下面这段话，即可自动安装最新版本：
 
 ```text
-请安装最新版本 GitHub 实时助手 插件：https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
+安装最新版本 GitHub 实时助手插件：
+https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
 ```
 
-### 方式二：下载 Release `.zip` 安装包导入
+### 方式三：下载 Release `.zip` 安装包导入
 
 1. 点击直接下载最新版：[**github-relay-bot.zip**](https://github.com/cuisongliu/kettu-github-relay/releases/latest/download/github-relay-bot.zip)（或在 [Releases 页面](https://github.com/cuisongliu/kettu-github-relay/releases) 查看历史版本与中文更新说明）。
-2. 打开 Kettu：**Marketplace（市场）› Add（添加）› From a folder or file…（从文件夹或文件…）**，直接选中下载的 `.zip` 文件。
-3. 核对权限卡片（`bots.bridge`、`network:regokokhxkvd.usw-1.sealos.app`、`system.open`）后点 **Install（安装）**。
-4. 安装过程**不会**自动弹出登录，也不会发起任何网络请求。
-
-<details>
-<summary>方式三：开发者本地目录安装</summary>
-
-1. `git clone https://github.com/cuisongliu/kettu-github-relay.git`
-2. 打开 **Marketplace › Add › From a folder or file…**，选择仓库内的 **`plugin/` 子目录**（不要选仓库根目录）。
-3. 后续更新：`git pull` 后在插件菜单点 **Reload（重新加载）** 即可，登录态与选仓记录会保留。
-
-</details>
+2. 打开 Kettu：**市场（Marketplace）› 添加（Add）› 从文件夹或文件…**，直接选中下载的 `.zip` 文件。
+3. 核对权限卡片后点 **安装（Install）**。安装过程**不会**自动弹出登录，也不会发起任何网络请求。
 
 ## Kettu 插件使用说明
 
