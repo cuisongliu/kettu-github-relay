@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.2 - 2027-01-01
+
+- **Inline per-Bot dispatch command editor**: Added a dispatch command input (e.g. `/bug`, `/xa`), per-Bot **Only trigger on this command** switch, Save, and Reset controls directly inside the sidebar **GitHub** console, overriding modal/global defaults and updating channel status rows live.
+- **Per-Bot mixed routing**: On the same repository, Bots can independently choose strict command-only vs. permissive routing (e.g. `/bug` routes only to the bug Bot, `/xa` only to the requirements Bot, and plain comments only to permissive Bots).
+- **Clearer wording**: Standardized UI copy to **Dispatch command** / **指派指令** with `/bug` and `/xa` examples.
+
 ## 0.8.1 - 2027-01-01
 
 - **New GitHub cat-ear live Bot icon**: Replaced `plugin/assets/icon.png` with a crisp `512×512` rounded PNG (GitHub dark palette, cat-ear visor bot, emerald eyes and live badge) and refreshed `plugin/.kettu/screenshots/overview.png`.
