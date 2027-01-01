@@ -1,81 +1,87 @@
-# Changelog
+# 更新日志
+
+## 0.8.1 - 2027-01-01
+
+- **全新 GitHub 猫耳实时 Bot 图标**：替换 `plugin/assets/icon.png` 为 `512×512` 透明圆角 PNG（深色 GitHub 风格 + 猫耳机器人面罩 + 翠绿双眼与在线圆点），同步刷新 `plugin/.kettu/screenshots/overview.png` 左上角徽章。
+- **内置图标统一升级**：将 `plugin.json`（侧栏入口、主视图、兜底视图、命令面板动作）与 `main.js` 中 6 处通用 `globe` 图标升级为贴合 Git/GitHub 语义的 `pull-request`。
+- **插件默认中文**：`plugin/README.md` 与 `plugin/CHANGELOG.md` 切换为简体中文默认（英文分别移至 `README.en.md` / `CHANGELOG.en.md`），并将安装提示代码块改为两行以修复 Marketplace「说明」页横向溢出；同步更新 `scripts/release.sh` 与 `plugin-release.yml`（Release 标题改为 `GitHub 实时助手 vX.Y.Z`）。
 
 ## 0.8.0 - 2027-01-01
 
-- **Per-Bot configurable trigger command**: Added optional `trigger` field to the Bot channel modal (e.g. `/bug`, `/kettu bug`, `!fix`; defaults to `/{{handle}}`) and updated `howToAsk` to `/{{handle}} <task>`, avoiding accidental `@user` pings on GitHub. Active triggers display in channel status rows and sidebar Bot pills.
-- **Require trigger command switch (`requireTrigger`)**: Added boolean setting in plugin Settings to drop deliveries without a matching command (ignores code blocks and URL paths).
-- **Server parser upgrade**: `server/src/protocol.mjs` now extracts `/kettu <handle>`, `/<handle>`, and `!<handle>` instead of `@handle`.
-- **Renamed plugin**: Updated localized display name to **GitHub Live Bot** / **GitHub 实时助手** and refreshed `overview.png` accordingly.
+- **支持按 Bot 自定义召唤指令**：在 Bot 渠道弹窗新增可选字段 `trigger`（如 `/bug`、`/kettu bug`、`!fix`），留空默认 **`/{{handle}}`**，并将 `howToAsk` 改为 **`/{{handle}} <task>`**，彻底告别误 `@` GitHub 真实账号；渠道状态行与侧栏切换胶囊同步显示该 Bot 的口令。
+- **新增「仅含召唤指令时触发 Bot」开关（`requireTrigger`）**：在插件设置页开启后仅响应包含对应口令的事件（自动忽略代码块与 URL 路径里的斜杠），过滤普通评论与噪音。
+- **服务端指令解析升级**：`server/src/protocol.mjs` 改为识别 `/kettu <handle>`、`/<handle>` 与 `!<handle>`，不再将 `@user` 误判为 Bot 召唤。
+- **插件更名**：中文名更新为 **「GitHub 实时助手」**，英文名更新为 **「GitHub Live Bot」**，并同步更新场景预览图 `overview.png`。
 
 ## 0.7.6 - 2027-01-01
 
-- Re-publish to restore the Marketplace overview screenshot (overview.png).
+- 重新发布以恢复市场详情页自定义场景截图（overview.png）。
 
 ## 0.7.5 - 2027-01-01
 
-- Added localized `locales["zh-CN"].about` and `locales["en"].about` full descriptions to `plugin/plugin.json` per Kettu Marketplace metadata specification (not published to Marketplace).
+- 在 `plugin/plugin.json` 补齐 `locales["zh-CN"].about` 与 `locales["en"].about` 完整中英文简介说明，符合 Kettu 官方 Marketplace 详情页元数据规范（未发布到市场）。
 
 ## 0.7.4 - 2027-01-01
 
-- Upgraded the `events` setting from a plain comma-separated string to a **`multiselect` picker** listing all 7 supported webhook events (`issues`, `issue_comment`, `pull_request`, `pull_request_review`, `pull_request_review_comment`, `check_run`, `workflow_run`) with live WS re-sync on `settings.changed`.
-- Added a custom scene preview screenshot (`plugin/.kettu/screenshots/overview.png`) and `.kettu/listing.json` with localized examples, replacing Kettu's generic placeholder card.
+- 将「监听事件」设置从手填逗号文本框升级为 **`multiselect` 多选下拉**，完整列出服务端支持的 7 类事件（`issues`、`issue_comment`、`pull_request`、`pull_request_review`、`pull_request_review_comment`、`check_run`、`workflow_run`），并监听 `settings.changed` 实时同步到中转服务。
+- 新增自定义场景预览图 `plugin/.kettu/screenshots/overview.png` 与 `.kettu/listing.json`（含中英文示例与描述），替换掉 Kettu 默认的通用占位图。
 
 ## 0.7.3 - 2027-01-01
 
-- Defaulted repository `README.md` to Simplified Chinese (moved English to `README.en.md`), and defaulted console UI & missing-locale fallback to `zh-CN`.
-- Put direct GitHub URL install for Kettu Agent first in installation docs, alongside the latest Release `.zip` download link.
-- Enhanced `plugin-release.yml` so manual `workflow_dispatch` with a `version` input automatically updates `plugin.json`, `main.js` header, and bilingual changelogs, tags `v<version>`, and publishes Chinese Release notes by default; added `scripts/release.sh`.
+- 仓库默认 `README.md` 改为简体中文（英文移至 `README.en.md`），控制台 UI 与缺失语言环境变量默认回退为 `zh-CN`。
+- 安装说明前置为「直接发 GitHub 链接给 Kettu Agent 安装最新版本」，同时保留 Release `.zip` 直链下载导入。
+- 升级 `plugin-release.yml` 支持在 GitHub Actions 手动输入版本号自动同步更新 `plugin.json`、`main.js` 版本注释及双语 `CHANGELOG`，默认输出中文 Release 说明；新增本地一键发版脚本 `scripts/release.sh`。
 
 ## 0.7.2 - 2027-01-01
 
-- Switched relay endpoint and network permission to the US-West Sealos deployment (`https://regokokhxkvd.usw-1.sealos.app`) for reliable GitHub webhook delivery.
+- 将中转服务地址与网络权限切换到 Sealos 美西区（`https://regokokhxkvd.usw-1.sealos.app`），解决 GitHub Webhook 投递到北京区跨境建连失败的问题。
 
 ## 0.7.1 - 2027-01-01
 
-- Recognized the signed-in GitHub OAuth account (`delivery.authorId === auth.githubId`) as `owner` automatically on multi-tenant relays where `OWNER_GITHUB_IDS` is unset, preventing owner messages from being treated as `maintainer` or dropped on older hosts.
-- Added non-secret structured diagnostic logging for inbound deliveries, `bots.inbound` outcomes, and outbound `eyes` / comment replies.
+- 在未设置 `OWNER_GITHUB_IDS` 的多租户中转上，当来信作者 ID 与本机已登录的 GitHub OAuth 账号一致（`delivery.authorId === auth.githubId`）时自动识别为 `owner`，避免你本人发起的 Issue/评论被误降级为 `maintainer` 或在旧宿主上被拦截。
+- 新增无敏感信息的结构化投递与回复诊断日志，便于在 `check_plugin` 中实时定位每条 Webhook 的路由与回复结果。
 
 ## 0.7.0 - 2027-01-01
 
-- Replaced the modal's manual `repos` text field with an optional `note` label (`Connection note`), since Kettu requires at least 1 static field on `connection` channels and does not support dynamic multi-select dropdowns inside the modal.
-- Cross-org repository selection is now 100% unified in the sidebar **GitHub** page per Bot, and any optional `note` appears in the Bot pill and channel status row.
+- 将添加渠道弹窗中的手填 `repos` 文本框替换为 **「连接备注（可选）」**（`note`）：实测 Kettu `connection.fields` 不能为空且不支持弹窗内动态多选下拉，因此彻底移除误导性的手填仓库框，跨组织选仓 100% 统一放在左侧栏「GitHub」按 Bot 勾选。
+- 填写的备注会同步展示在侧栏 Bot 切换胶囊及外部渠道状态行中。
 
 ## 0.6.1 - 2027-01-01
 
-- Fixed Search action `open-console`: calls `ui.openView('status')` (which opens the `sidebar.page` directly) instead of returning `open.view`, which Kettu reserves for `pane` views.
+- 修复命令面板动作 `open-console`：改为调用 `ui.openView('status')` 直接打开左侧栏「GitHub」页面（避免宿主将 `action.run` 的 `open.view` 仅限于 `pane` 视图而报错）。
 
 ## 0.6.0 - 2027-01-01
 
-- **Clean plugin install (Plan A)**: Removed `page: true` from `status` so installing the plugin shows no login/status clutter on the plugin page. Moved the console to a sidebar page (`slots: sidebar.page`) plus a searchable command palette action (`open-console`).
-- **Per-Bot independent repository selection**: Replaced the single global `selected_repos` setting with `bot_repos[connectionId]`. Users can switch between connected Bots in the console and select different repositories for each Bot (or pause a Bot with 0 repos, which omits it from WS `hello.bots`).
-- **Clearer per-Bot channel status**: Updated `bots.channelStatus` and `identity.label` to reflect each Bot's active repository scope live in Kettu's External Channels list.
-- Added full bilingual usage guides in root `README.md` / `README.zh-CN.md` and `plugin/README*.md`.
+- **纯安装零打扰（方案 A）**：移除 `status` 视图的 `page: true`，安装插件不再占满插件详情页；完整控制台迁移到 **左侧栏「GitHub」页面（`sidebar.page`）** 并新增命令面板快捷入口（`open-console`）。
+- **按 Bot 独立选仓**：将单份全局 `selected_repos` 升级为 `bot_repos[connectionId]`，支持在控制台切换不同 Bot 分别勾选各自监听仓库；取消全选保存（0 仓）时自动将该 Bot 从服务端订阅移除以实现独立暂停，也支持一键恢复渠道弹窗的 `repos` 设置。
+- **渠道行状态增强**：`bots.channelStatus` 与 `identity.label` 实时显示每个 Bot 的当前仓库范围与登录账号。
+- 补齐仓库根目录与插件目录双语使用说明（`README.md`、`README.zh-CN.md`、`plugin/README*.md`）。
 
 ## 0.5.0 - 2027-01-01
 
-- **Restored Kettu native "Who may ask" roles and "Agent & model" override controls** by using per-Bot `connection` mode with zero URL/Token fields (only an optional `repos` override that defaults to the console selection).
-- All Bots continue sharing the single GitHub OAuth session and outbound WebSocket.
+- **完整保留 Kettu 原生「谁能叫它」与「智能体和模型」设置**：恢复按 Bot 独立 `connection` 模式，但移除 URL/Token 输入框，仅保留 1 个可选「仅监听这些仓库」字段（留空自动跟随控制台勾选）。
+- 所有已连接的 Bot 依然共享同一次 GitHub OAuth 登录态与同一条出站 WebSocket。
 
 ## 0.4.0 - 2027-01-01
 
-- Added **org-grouped repository selector**: clearly lists every authorized organization and repository after sign-in with search, per-org select-all/clear, individual checkboxes, and **Watch all**.
-- Persists selected repos locally, immediately re-syncs WS `hello` subscriptions, and enforces local inbound filtering for unselected repos.
-- Updated `status-detail` fallback to display org counts and active listening scope.
+- 新增 **按组织分组的仓库选择器**：登录后清晰列出全部已开放的组织与仓库，支持搜索过滤、按组织一键全选/清空、单个仓库勾选与「监听全部」。
+- 保存监听范围后持久化到本机 `storage` 并即时通过 WS `hello` 同步到中转服务，入站侧同步二次拦截未勾选仓库。
+- `status-detail` 兜底视图同步展示已开放组织计数与当前监听范围。
 
 ## 0.3.1 - 2027-01-01
 
-- Fixed OAuth login button staying disabled for 3 minutes when authorization failed or was closed; added **Retry GitHub sign-in** and **Cancel** actions.
+- 修复 OAuth 等待浏览器授权期间按钮被置灰 3 分钟无法重点的问题：支持随时点击「重新打开 GitHub 登录」或「取消等待」。
 
 ## 0.3.0 - 2026-12-31
 
-- Added **GitHub OAuth one-click sign-in** (Orca-style, zero manual URL/Token entry). Server verifies `OWNER_GITHUB_IDS` allowlist, issues revocable `kgr_*` session tokens stored as SHA-256 hashes, and supports immediate `/v1/auth/logout` revocation.
-- Downgraded network permission from high-risk `network.custom` to normal `network:stgxuaxuewyn.sealosbja.site` (public domain only; zero secrets in repo).
-- Updated custom console and `status-detail` fallback with **Sign in with GitHub**, waiting state, **Install / Manage Repos**, and **Sign out** actions.
+- 新增 **GitHub OAuth 一键登录**（Orca 同款体验，装完无需手填任何地址或 Token）。服务端强制校验 `OWNER_GITHUB_IDS` 白名单，签发可撤销随机 Token（`kgr_*`，服务端仅存 SHA-256 哈希）并支持退出登录立即吊销。
+- 网络权限从高危 **`network.custom`** 降级为普通 **`network:stgxuaxuewyn.sealosbja.site`**（仓库仅含公开域名，零密钥）。
+- 控制台与 `detail` 兜底视图支持 **用 GitHub 登录**、等待授权状态、**在 GitHub 安装 / 选仓库** 与 **退出登录**。
 
 ## 0.2.0 - 2026-12-31
 
-- Switched `botChannels` to `sharedApp: true` (one shared WebSocket across all Bots).
+- 将 `botChannels` 升级为 `sharedApp: true`（所有 Bot 共享单条出站 WebSocket）。
 
 ## 0.1.0 - 2026-12-31
 
-- Initial release with Sealos / Docker Node.js relay server (`server/`).
+- 首次发布，配套 Sealos / Docker Node.js 中转服务端（`server/`）。

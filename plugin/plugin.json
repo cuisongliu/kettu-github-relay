@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "github-relay-bot",
   "displayName": "GitHub Live Bot",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "GitHub webhooks via Sealos relay, OAuth, per-Bot repos.",
   "author": {
     "name": "cuisongliu"
@@ -242,7 +242,7 @@
             "en": "Sign in with GitHub, pick repos per Bot, and inspect live deliveries.",
             "zh-CN": "GitHub 一键登录、按 Bot 独立勾选仓库并查看实时投递。"
           },
-          "icon": "globe",
+          "icon": "pull-request",
           "entry": "./sh.kettu/ui/index.html",
           "fallback": "status-detail"
         },
@@ -257,7 +257,7 @@
             "en": "Fallback status view for clients without custom view support.",
             "zh-CN": "不支持自定义视图时的兜底状态页。"
           },
-          "icon": "globe"
+          "icon": "pull-request"
         }
       ],
       "actions": [
@@ -271,7 +271,7 @@
             "en": "Sign in with GitHub, select repositories per Bot, and view deliveries.",
             "zh-CN": "登录 GitHub、按 Bot 独立选仓并查看最近 Webhook 投递。"
           },
-          "icon": "globe"
+          "icon": "pull-request"
         }
       ],
       "slots": [
@@ -286,7 +286,7 @@
             "en": "GitHub OAuth login, per-Bot repository selector, and delivery status.",
             "zh-CN": "GitHub 一键登录、按 Bot 独立选仓与实时投递状态。"
           },
-          "icon": "globe",
+          "icon": "pull-request",
           "view": "status"
         }
       ]

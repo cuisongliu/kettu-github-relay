@@ -1,26 +1,28 @@
-# GitHub Live Bot (Kettu Plugin)
+# GitHub 实时助手（Kettu 插件）
 
-Clean install, Orca-style GitHub OAuth sign-in, **per-Bot independent repository selection**, and native Kettu role & model controls.
+**纯安装零打扰、一键 GitHub OAuth 登录、按 Bot 独立跨组织选仓与自定义 `/指令`**，完整保留 Kettu 原生「谁能叫它」与「智能体和模型」设置。
 
-## Install (no clone needed)
+## 安装方式（免 clone）
 
-1. **Send the GitHub link directly to a Kettu Agent (latest version)**:
+1. **直接发链接给 Kettu Agent 安装最新版（推荐）**：
+   发送下面这段话即可（[仓库插件目录](https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin)）：
    ```text
-   Install the latest GitHub Live Bot plugin: https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
+   安装最新版本 GitHub 实时助手插件：
+   https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
    ```
-2. **Or download the `.zip`**: grab **`github-relay-bot.zip`** from the [latest GitHub Release](https://github.com/cuisongliu/kettu-github-relay/releases/latest/download/github-relay-bot.zip) and import via **Marketplace › Add › From a folder or file…**.
+2. **或下载 Release `.zip` 手动导入**：获取 [**github-relay-bot.zip**](https://github.com/cuisongliu/kettu-github-relay/releases/latest/download/github-relay-bot.zip)，在 Kettu **市场 › 添加 › 从文件夹或文件…** 选中安装。
 
-## Quick start
+## 快速上手
 
-1. Installing does **not** prompt for login or call the network.
-2. Open the **GitHub** page in Kettu's left sidebar (or search **Open GitHub Relay Console**) and click **Sign in with GitHub** once.
-3. Add GitHub under any Bot's **Settings › External Channels › + Connect GitHub** (keeps **Who may ask** and **Agent & model**).
-4. Switch between Bots in the sidebar **GitHub** page to select different repositories for each Bot. Each channel row displays its own live connection status and active repo scope.
+1. **纯安装**：安装只加载元数据与权限，不会弹窗登录，也不会主动联网。
+2. **登录一次 GitHub**：打开 Kettu 左侧栏 **「GitHub」** 页面（或命令面板搜 **「打开 GitHub 中转控制台」**），点一次 **「用 GitHub 登录」**。
+3. **接入 Bot 渠道**：在任意 Bot 的 **设置 › 外部渠道 › + 连接 GitHub** 添加渠道（可选填自定义召唤指令，如 `/bug`、`/kettu plugin`、`!fix`，留空默认 `/<handle>`，避免误 `@` GitHub 用户）。
+4. **按 Bot 独立选仓**：回到左侧栏 **「GitHub」** 页面切换不同 Bot，跨组织独立勾选并保存各自监听的仓库；如需过滤普通评论，可在插件设置打开 **「仅含召唤指令时触发 Bot」** 并多选监听事件。
 
-## Data flow disclosure
+## 数据流向披露
 
-- Connects **only** to `https://regokokhxkvd.usw-1.sealos.app` (`network:regokokhxkvd.usw-1.sealos.app` — normal permission).
-- **Zero secrets are committed in this repository.** Any GitHub user may sign in; the server isolates `/v1/state`, WebSocket deliveries, and replies strictly to repositories returned by GitHub's `/user/installations` for that user. Revocable `kgr_*` session tokens are stored only as SHA-256 hashes server-side and in local Kettu `storage`.
-- Never calls `api.github.com` directly, never reads local files, never runs shell commands, and never relays data through Kettu Cloud.
+- 插件**仅连接**公开中转域名 `https://regokokhxkvd.usw-1.sealos.app`（普通权限 `network:regokokhxkvd.usw-1.sealos.app`）。
+- **仓库内不含任何 Token、Client Secret 或私钥。** 支持任意 GitHub 账号登录，服务端按 `/user/installations` 严格隔离各自有权访问的仓库；签发可撤销随机 Token（`kgr_*`，服务端仅存 SHA-256 哈希）。
+- 不直接访问 `api.github.com`，不读写本机文件、不运行命令，也不经过 Kettu 云端。
 
-See the full repository guide in [../README.en.md](../README.en.md) ([中文说明](../README.md)).
+完整说明与自部署教程见 [../README.md](../README.md)（[English](../README.en.md) · [插件英文说明](README.en.md)）。

@@ -37,13 +37,13 @@ fs.writeFileSync(
   mainSrc.replace(/GitHub (?:Relay|Live) Bot plugin \(v[0-9A-Za-z.-]+\):/, `GitHub Live Bot plugin (v${version}):`),
 )
 
-const zhPath = 'plugin/CHANGELOG.zh-CN.md'
+const zhPath = 'plugin/CHANGELOG.md'
 const zh = fs.readFileSync(zhPath, 'utf8')
 if (!zh.includes(`## ${version} `)) {
   fs.writeFileSync(zhPath, zh.replace(/^# 更新日志\r?\n/, `# 更新日志\n\n## ${version} - ${date}\n\n- ${noteZh}\n`))
 }
 
-const enPath = 'plugin/CHANGELOG.md'
+const enPath = 'plugin/CHANGELOG.en.md'
 const en = fs.readFileSync(enPath, 'utf8')
 if (!en.includes(`## ${version} `)) {
   fs.writeFileSync(enPath, en.replace(/^# Changelog\r?\n/, `# Changelog\n\n## ${version} - ${date}\n\n- ${noteEn}\n`))
@@ -51,9 +51,9 @@ if (!en.includes(`## ${version} `)) {
 NODE
 
 (cd plugin && npm test)
-echo "已更新版本至 v${VERSION}（plugin.json、main.js、CHANGELOG.zh-CN.md、CHANGELOG.md）且单测通过。"
+echo "已更新版本至 v${VERSION}（plugin.json、main.js、CHANGELOG.md、CHANGELOG.en.md）且单测通过。"
 echo "接下来可执行："
-echo "  git add plugin/plugin.json plugin/sh.kettu/main.js plugin/CHANGELOG.zh-CN.md plugin/CHANGELOG.md"
+echo "  git add plugin/plugin.json plugin/sh.kettu/main.js plugin/CHANGELOG.md plugin/CHANGELOG.en.md"
 echo "  git commit -m \"chore(release): v${VERSION}\""
-echo "  git tag -a v${VERSION} -m \"GitHub Live Bot v${VERSION}\""
+echo "  git tag -a v${VERSION} -m \"GitHub 实时助手 v${VERSION}\""
 echo "  git push origin main --tags"

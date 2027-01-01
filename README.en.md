@@ -97,4 +97,4 @@ cd server && npm install && npm test
 cd ../plugin && npm test
 ```
 
-See [plugin/README.md](plugin/README.md) ([中文说明](plugin/README.zh-CN.md)) for data-flow disclosure and plugin notes.
+See [plugin/README.en.md](plugin/README.en.md) ([中文说明](plugin/README.md)) for data-flow disclosure and plugin notes.
