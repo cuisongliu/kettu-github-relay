@@ -801,6 +801,8 @@ kettu.on('network.ws.message', async ({ id, data }) => {
   if (parsed?.type === 'reply_result') {
     if (!parsed.ok) {
       console.warn(`Relay reply failed (${parsed.deliveryId ?? 'unknown'}): ${parsed.error ?? 'unknown'}`)
+    } else {
+      console.info(`Relay reply delivered (${parsed.deliveryId ?? 'unknown'})`)
     }
     return
   }
@@ -816,6 +818,7 @@ kettu.on('network.ws.message', async ({ id, data }) => {
 
   const matched = matchEntries(delivery)
   if (matched.length === 0) {
+    console.warn(`No matching Bot for ${delivery.event}.${delivery.action} ${delivery.repo}#${delivery.number} (entries=${entries.size})`)
     await kettu
       .call('network.ws.send', {
         id,
@@ -831,13 +834,20 @@ kettu.on('network.ws.message', async ({ id, data }) => {
   }
 
   const isZh = await isAppZh()
+  const auth = await readStoredAuth()
+  const effectiveRole =
+    !delivery.fromBot && delivery.authorId && auth?.githubId && delivery.authorId === auth.githubId
+      ? 'owner'
+      : delivery.authorRole
+  const effectiveDelivery = effectiveRole === delivery.authorRole ? delivery : { ...delivery, authorRole: effectiveRole }
   const threadKey = delivery.number > 0 ? `${delivery.repo}#${delivery.number}` : delivery.repo
   let anyAccepted = false
   let lastReason = ''
 
   for (const entry of matched) {
-    if (!entry.knowsRoles && (delivery.fromBot || delivery.authorRole !== 'owner')) {
+    if (!entry.knowsRoles && (delivery.fromBot || effectiveRole !== 'owner')) {
       lastReason = 'Dropped on older Kettu host without role filtering'
+      console.warn(`Dropped ${delivery.deliveryId} for @${entry.ref.botHandle}: knowsRoles=false role=${effectiveRole} fromBot=${delivery.fromBot}`)
       continue
     }
     try {
@@ -853,18 +863,21 @@ kettu.on('network.ws.message', async ({ id, data }) => {
         senderId: delivery.authorId || delivery.authorLogin,
         senderLabel: `@${delivery.authorLogin} · ${threadKey}`,
         isDirect: false,
-        text: formatInboundText(delivery, isZh),
+        text: formatInboundText(effectiveDelivery, isZh),
         externalUrl: delivery.url || null,
         scope: delivery.repo,
         key: threadKey,
         keyTitle: clip(delivery.number > 0 ? `#${delivery.number} ${delivery.title}`.trim() : delivery.repo, MAX_KEY_TITLE_CHARS),
-        role: delivery.authorRole,
+        role: effectiveRole,
         ...(delivery.fromBot ? { fromBot: true } : {}),
       })
       const pendingOwnerApproval =
         !result.accepted &&
         typeof result.reason === 'string' &&
         /waiting for the owner/i.test(result.reason)
+      console.info(
+        `Inbound ${delivery.event}.${delivery.action} ${threadKey} -> @${entry.ref.botHandle} (role=${effectiveRole}, knowsRoles=${entry.knowsRoles}): accepted=${result.accepted} action=${result.action}${result.reason ? ` reason=${result.reason}` : ''}`,
+      )
       if (result.accepted || pendingOwnerApproval) {
         anyAccepted = true
       } else if (result.reason) {
@@ -872,6 +885,7 @@ kettu.on('network.ws.message', async ({ id, data }) => {
       }
     } catch (err) {
       lastReason = errorMessage(err)
+      console.warn(`bots.inbound failed for @${entry.ref.botHandle}: ${lastReason}`)
     }
   }
 
@@ -1035,9 +1049,13 @@ kettu.on('botChannel.reply', async (event) => {
   const repo = meta?.repo ?? (threadMatch ? threadMatch[1] : '')
   const number = meta?.number ?? (threadMatch ? Number(threadMatch[2]) : 0)
   const installationId = meta?.installationId ?? 0
-  if (!repo || !number || !installationId) return
+  if (!repo || !number || !installationId) {
+    console.warn(`Skipped reply (${event.deliveryId ?? 'none'}): missing repo/number/installationId`)
+    return
+  }
 
   if (event.payload.status === 'accepted') {
+    console.info(`Sending eyes reaction for ${repo}#${number}`)
     await kettu.call('network.ws.send', {
       id: runtime.socketId,
       data: JSON.stringify({
@@ -1058,6 +1076,7 @@ kettu.on('botChannel.reply', async (event) => {
   const body = clip(`${header}${event.payload.body}${footer}`.trim(), MAX_REPLY_CHARS)
   if (!body) return
 
+  console.info(`Sending comment reply for ${repo}#${number} (${body.length} chars)`)
   await kettu.call('network.ws.send', {
     id: runtime.socketId,
     data: JSON.stringify({

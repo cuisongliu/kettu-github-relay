@@ -1,5 +1,10 @@
 # 更新日志
 
+## 0.7.1 - 2027-01-01
+
+- 在未设置 `OWNER_GITHUB_IDS` 的多租户中转上，当来信作者 ID 与本机已登录的 GitHub OAuth 账号一致（`delivery.authorId === auth.githubId`）时自动识别为 `owner`，避免你本人发起的 Issue/评论被误降级为 `maintainer` 或在旧宿主上被拦截。
+- 新增无敏感信息的结构化投递与回复诊断日志，便于在 `check_plugin` 中实时定位每条 Webhook 的路由与回复结果。
+
 ## 0.7.0 - 2027-01-01
 
 - 将添加渠道弹窗中的手填 `repos` 文本框替换为 **「连接备注（可选）」**（`note`）：实测 Kettu `connection.fields` 不能为空且不支持弹窗内动态多选下拉，因此彻底移除误导性的手填仓库框，跨组织选仓 100% 统一放在左侧栏「GitHub」按 Bot 勾选。

@@ -239,10 +239,14 @@ test('olderKettu compatibility drops bot and non-owner deliveries while allowing
   })
   assert.equal(plugin.inbounds.length, 0)
 
+  // Server sends maintainer (when OWNER_GITHUB_IDS is unset on multi-tenant relay),
+  // but authorId matches the signed-in Kettu owner (4150905) -> promoted to owner and allowed on olderKettu!
+  // (olderKettu harness strips `role` from recorded inbound, so verify non-wrapped owner text + length === 1.)
   await plugin.emit('network.ws.message', {
     id: socketId,
-    data: JSON.stringify({ ...base, deliveryId: 'd-owner', authorId: '4150905', authorLogin: 'cuisongliu', authorRole: 'owner', fromBot: false }),
+    data: JSON.stringify({ ...base, deliveryId: 'd-owner', authorId: '4150905', authorLogin: 'cuisongliu', authorRole: 'maintainer', fromBot: false }),
   })
   assert.equal(plugin.inbounds.length, 1)
+  assert.doesNotMatch(plugin.inbounds[0].text, /<github-untrusted-content/)
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
 })

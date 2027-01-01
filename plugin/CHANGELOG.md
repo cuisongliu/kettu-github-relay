@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1 - 2027-01-01
+
+- Recognized the signed-in GitHub OAuth account (`delivery.authorId === auth.githubId`) as `owner` automatically on multi-tenant relays where `OWNER_GITHUB_IDS` is unset, preventing owner messages from being treated as `maintainer` or dropped on older hosts.
+- Added non-secret structured diagnostic logging for inbound deliveries, `bots.inbound` outcomes, and outbound `eyes` / comment replies.
+
 ## 0.7.0 - 2027-01-01
 
 - Replaced the modal's manual `repos` text field with an optional `note` label (`Connection note`), since Kettu requires at least 1 static field on `connection` channels and does not support dynamic multi-select dropdowns inside the modal.
