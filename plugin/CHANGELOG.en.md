@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Removed obsolete `settings.get` calls**: dropped the 6 unused `settings.get` reads and `settings.changed` listener from `main.js` (all settings now live in per-Bot `storage`), eliminating noisy `Host call "settings.get" failed` error logs on reload.
+
 - **Prow-style label prefix (`labelPrefix`, zero server changes)**: `label` and `unlabel` rules now support an optional `labelPrefix` (normalizes trailing `/` and skips double-prefixing, e.g. `/kind bug` → `kind/bug`, `/kind kind/bug` → `kind/bug`). Added a **Prow prefixes** quick-insert preset (`kind/`, `priority/`, `area/` add/remove rules) that coexists cleanly with unprefixed `/label` rules.
 
 - **Fixed "Commands only" checkbox failing to save**: `btnSaveTrig` reset `reqTriggerDraft = null` before reading it, forcing `requireTrigger: false` on every save. Now captures `nextReqTrigger` first, with a regression test.

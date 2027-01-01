@@ -314,33 +314,6 @@ async function saveReactionSettings(accepted, done) {
   await kettu.call('storage.set', STORAGE_DONE_REACTION_KEY, runtime.doneReaction)
 }
 
-async function readEventsSetting() {
-  try {
-    const raw = await kettu.call('settings.get', 'events')
-    const items = Array.isArray(raw) ? raw.map((v) => String(v)) : splitList(String(raw ?? ''))
-    const parsed = items
-      .map((e) => e.trim().toLowerCase())
-      .filter((e) => /^[a-z0-9_]+$/.test(e))
-    return parsed.length > 0 ? [...new Set(parsed)] : [...DEFAULT_EVENTS]
-  } catch {
-    return [...DEFAULT_EVENTS]
-  }
-}
-
-/** @param {string} key @param {string[]} fallback */
-async function readActionListSetting(key, fallback) {
-  try {
-    const raw = await kettu.call('settings.get', key)
-    const items = Array.isArray(raw) ? raw.map((v) => String(v)) : splitList(String(raw ?? ''))
-    const parsed = items
-      .map((a) => a.trim().toLowerCase())
-      .filter((a) => /^[a-z0-9_]+$/.test(a))
-    return parsed.length > 0 ? [...new Set(parsed)] : [...fallback]
-  } catch {
-    return [...fallback]
-  }
-}
-
 /** @param {unknown} raw @param {string[]} fallback @returns {string[]} */
 function normalizeSlashCommandList(raw, fallback) {
   const items = Array.isArray(raw) ? raw.map((v) => String(v)) : splitList(String(raw ?? ''))
@@ -455,28 +428,13 @@ async function saveIssueOpsConfig(raw) {
 }
 
 async function readEventFilterSettings() {
-  runtime.ciActions = await readActionListSetting('ciActions', DEFAULT_CI_ACTIONS)
-  runtime.issueActions = await readActionListSetting('issueActions', DEFAULT_ISSUE_ACTIONS)
-  runtime.prActions = await readActionListSetting('prActions', DEFAULT_PR_ACTIONS)
+  runtime.events = [...DEFAULT_EVENTS]
+  runtime.ciActions = [...DEFAULT_CI_ACTIONS]
+  runtime.issueActions = [...DEFAULT_ISSUE_ACTIONS]
+  runtime.prActions = [...DEFAULT_PR_ACTIONS]
+  runtime.ciFailuresOnly = false
+  runtime.eventDedupSeconds = DEFAULT_EVENT_DEDUP_SECONDS
   await readIssueOpsConfig()
-  try {
-    runtime.ciFailuresOnly = (await kettu.call('settings.get', 'ciFailuresOnly')) === true
-  } catch {
-    runtime.ciFailuresOnly = false
-  }
-  try {
-    const rawSec = await kettu.call('settings.get', 'eventDedupSeconds')
-    if (rawSec === undefined || rawSec === null || rawSec === '') {
-      runtime.eventDedupSeconds = DEFAULT_EVENT_DEDUP_SECONDS
-    } else {
-      const n = Number(rawSec)
-      runtime.eventDedupSeconds = Number.isFinite(n)
-        ? Math.max(0, Math.min(MAX_EVENT_DEDUP_SECONDS, Math.round(n)))
-        : DEFAULT_EVENT_DEDUP_SECONDS
-    }
-  } catch {
-    runtime.eventDedupSeconds = DEFAULT_EVENT_DEDUP_SECONDS
-  }
 }
 
 /** @param {unknown} raw @param {string[]} fallback @returns {string[]} */
@@ -729,7 +687,6 @@ async function ensureRestored() {
         return
       }
 
-      runtime.events = await readEventsSetting()
       await readEventFilterSettings()
       await ensureDeliveryMetaLoaded()
       await ensureEventDedupLoaded()
@@ -2515,7 +2472,6 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
     return
   }
 
-  runtime.events = await readEventsSetting()
   await readEventFilterSettings()
   await ensureDeliveryMetaLoaded()
   await ensureEventDedupLoaded()
@@ -2813,28 +2769,6 @@ kettu.on('action.run', async ({ action }) => {
     return undefined
   }
   return undefined
-})
-
-kettu.on('settings.changed', async ({ key }) => {
-  if (
-    key === 'ciActions' ||
-    key === 'ciFailuresOnly' ||
-    key === 'issueActions' ||
-    key === 'prActions' ||
-    key === 'eventDedupSeconds'
-  ) {
-    await readEventFilterSettings()
-    console.info(
-      `Updated event filters: ci=[${runtime.ciActions.join(', ')}] failuresOnly=${runtime.ciFailuresOnly} issue=[${runtime.issueActions.join(', ')}] pr=[${runtime.prActions.join(', ')}] dedup=${runtime.eventDedupSeconds}s`,
-    )
-    return
-  }
-  if (key !== 'events') return
-  runtime.events = await readEventsSetting()
-  console.info(`Updated subscribed events: ${runtime.events.join(', ')}`)
-  if (runtime.connected && runtime.socketId) {
-    await sendHello().catch((err) => console.warn(`hello refresh after events change failed: ${errorMessage(err)}`))
-  }
 })
 
 kettu.on('view.data', async (request) => {

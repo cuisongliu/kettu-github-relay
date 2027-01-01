@@ -32,6 +32,9 @@ test('manifest cleanly separates plugin install from console (Plan A)', () => {
   assert.deepEqual(ext.settings, [], 'all settings moved out of plugin Settings into per-Bot sidebar console')
   assert.doesNotMatch(connFields[0].description['zh-CN'], /\{\{handle\}\}/, 'modal description must not leak literal {{handle}}')
 
+  const mainJs = fs.readFileSync(path.join(PLUGIN_DIR, 'sh.kettu', 'main.js'), 'utf8')
+  assert.doesNotMatch(mainJs, /settings\.get/, 'main.js must not call settings.get when plugin.json settings is empty')
+  assert.doesNotMatch(mainJs, /settings\.changed/, 'main.js must not listen to unused settings.changed events')
   const uiHtml = fs.readFileSync(path.join(PLUGIN_DIR, 'sh.kettu', 'ui', 'index.html'), 'utf8')
   assert.doesNotMatch(uiHtml, /id="global-req-trigger"/, 'top global requireTrigger checkbox must be removed')
   assert.doesNotMatch(uiHtml, /快捷写指令与角色权限/, 'standalone bottom issue-ops card must be removed in favor of quick-insert buttons')
