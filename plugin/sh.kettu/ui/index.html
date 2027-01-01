@@ -66,6 +66,17 @@
       font-size: 12px;
     }
     .global-bar .sub-note { color: var(--text-secondary, #52525b); font-size: 11px; }
+    .reaction-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .reaction-field { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-primary, #18181b); }
+    .reaction-field select {
+      border: 1px solid var(--border-default, #d4d4d8);
+      border-radius: 7px;
+      background: var(--bg-surface, #fff);
+      color: var(--text-primary, #18181b);
+      padding: 4px 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
     .alert {
       border: 1px solid var(--danger, #dc2626);
       background: color-mix(in srgb, var(--danger, #dc2626) 8%, transparent);
@@ -668,7 +679,30 @@
               <input type="checkbox" id="global-req-trigger" ${snap.defaultRequireTrigger ? 'checked' : ''} />
               <span>${t('默认只在写了指令时触发', 'Default: commands only')}</span>
             </label>
-            <span class="sub-note">${t('单个 Bot 可单独改', 'Override per Bot below')}</span>
+            <div class="reaction-controls">
+              <label class="reaction-field">
+                <span>${t('接单表情', 'On accept')}</span>
+                <select id="sel-acc-reaction">
+                  <option value="eyes" ${(snap.acceptedReaction || 'eyes') === 'eyes' ? 'selected' : ''}>👀</option>
+                  <option value="+1" ${snap.acceptedReaction === '+1' ? 'selected' : ''}>👍</option>
+                  <option value="rocket" ${snap.acceptedReaction === 'rocket' ? 'selected' : ''}>🚀</option>
+                  <option value="hooray" ${snap.acceptedReaction === 'hooray' ? 'selected' : ''}>🎉</option>
+                  <option value="heart" ${snap.acceptedReaction === 'heart' ? 'selected' : ''}>❤️</option>
+                  <option value="none" ${snap.acceptedReaction === 'none' ? 'selected' : ''}>${t('不回', 'None')}</option>
+                </select>
+              </label>
+              <label class="reaction-field">
+                <span>${t('完成表情', 'On done')}</span>
+                <select id="sel-done-reaction">
+                  <option value="none" ${(snap.doneReaction || 'none') === 'none' ? 'selected' : ''}>${t('不回', 'None')}</option>
+                  <option value="+1" ${snap.doneReaction === '+1' ? 'selected' : ''}>👍</option>
+                  <option value="rocket" ${snap.doneReaction === 'rocket' ? 'selected' : ''}>🚀</option>
+                  <option value="hooray" ${snap.doneReaction === 'hooray' ? 'selected' : ''}>🎉</option>
+                  <option value="heart" ${snap.doneReaction === 'heart' ? 'selected' : ''}>❤️</option>
+                  <option value="eyes" ${snap.doneReaction === 'eyes' ? 'selected' : ''}>👀</option>
+                </select>
+              </label>
+            </div>
           </div>
         </div>
         ${alertHtml}
@@ -911,6 +945,18 @@
       if (globalReq) {
         globalReq.onchange = (e) => {
           send({ type: 'saveGlobalDefaults', requireTrigger: Boolean(e.target.checked) })
+        }
+      }
+      const selAccReaction = document.getElementById('sel-acc-reaction')
+      if (selAccReaction) {
+        selAccReaction.onchange = (e) => {
+          send({ type: 'saveGlobalDefaults', acceptedReaction: e.target.value })
+        }
+      }
+      const selDoneReaction = document.getElementById('sel-done-reaction')
+      if (selDoneReaction) {
+        selDoneReaction.onchange = (e) => {
+          send({ type: 'saveGlobalDefaults', doneReaction: e.target.value })
         }
       }
       const btnReconnect = document.getElementById('btn-reconnect')

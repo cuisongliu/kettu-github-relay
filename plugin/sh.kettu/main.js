@@ -21,6 +21,10 @@ const STORAGE_BOT_TRIGGERS_KEY = 'bot_triggers'
 const STORAGE_BOT_COMMAND_RULES_KEY = 'bot_command_rules'
 const STORAGE_BOT_REQ_TRIGGER_KEY = 'bot_require_trigger'
 const STORAGE_GLOBAL_REQ_TRIGGER_KEY = 'default_require_trigger'
+const STORAGE_ACCEPTED_REACTION_KEY = 'accepted_reaction'
+const STORAGE_DONE_REACTION_KEY = 'done_reaction'
+const ALLOWED_REACTION_CHOICES = new Set(['none', 'eyes', '+1', 'rocket', 'hooray', 'heart', 'laugh', 'confused'])
+const ACK_ONLY_BODY_RE = /^(?:收到|已收到|好的|ok|okay|got\s+it|received|acknowledged)[。！.!]*$/i
 const MAX_COMMAND_RULES = 20
 const MAX_COMMAND_PROMPT_CHARS = 1_000
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/
@@ -88,6 +92,8 @@ const MAX_DELIVERY_META = 500
 const runtime = {
   events: [...DEFAULT_EVENTS],
   requireTrigger: false,
+  acceptedReaction: 'eyes',
+  doneReaction: 'none',
   hostId: 'kettu-host',
   appSlug: /** @type {string | null} */ (null),
   socketId: /** @type {string | null} */ (null),
@@ -192,6 +198,32 @@ async function readRequireTriggerSetting() {
 async function saveGlobalRequireTrigger(enabled) {
   runtime.requireTrigger = enabled === true
   await kettu.call('storage.set', STORAGE_GLOBAL_REQ_TRIGGER_KEY, runtime.requireTrigger)
+}
+
+/** @param {unknown} raw @param {string} fallback */
+function normalizeReactionChoice(raw, fallback) {
+  const val = typeof raw === 'string' ? raw.trim() : ''
+  return ALLOWED_REACTION_CHOICES.has(val) ? val : fallback
+}
+
+async function readReactionSettings() {
+  try {
+    const acc = await kettu.call('storage.get', STORAGE_ACCEPTED_REACTION_KEY)
+    const done = await kettu.call('storage.get', STORAGE_DONE_REACTION_KEY)
+    runtime.acceptedReaction = normalizeReactionChoice(acc, 'eyes')
+    runtime.doneReaction = normalizeReactionChoice(done, 'none')
+  } catch {
+    runtime.acceptedReaction = 'eyes'
+    runtime.doneReaction = 'none'
+  }
+}
+
+/** @param {string} accepted @param {string} done */
+async function saveReactionSettings(accepted, done) {
+  runtime.acceptedReaction = normalizeReactionChoice(accepted, runtime.acceptedReaction)
+  runtime.doneReaction = normalizeReactionChoice(done, runtime.doneReaction)
+  await kettu.call('storage.set', STORAGE_ACCEPTED_REACTION_KEY, runtime.acceptedReaction)
+  await kettu.call('storage.set', STORAGE_DONE_REACTION_KEY, runtime.doneReaction)
 }
 
 async function readEventsSetting() {
@@ -824,6 +856,7 @@ async function buildBotSummaries() {
 async function buildConsoleSnapshot() {
   const auth = await readStoredAuth()
   runtime.requireTrigger = await readRequireTriggerSetting()
+  await readReactionSettings()
   const bots = await buildBotSummaries()
   if (!auth) {
     let oauthConfigured = false
@@ -934,6 +967,8 @@ async function buildConsoleSnapshot() {
       bots,
       recentEvents: Array.isArray(data.recentEvents) ? data.recentEvents : [],
       defaultRequireTrigger: runtime.requireTrigger,
+      acceptedReaction: runtime.acceptedReaction,
+      doneReaction: runtime.doneReaction,
       errorMessage: null,
     }
   } catch (err) {
@@ -1262,6 +1297,7 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
 
   runtime.events = await readEventsSetting()
   runtime.requireTrigger = await readRequireTriggerSetting()
+  await readReactionSettings()
   runtime.botRepos = await readBotReposMap()
   runtime.botTriggers = await readBotTriggersMap()
   runtime.botCommandRules = await readBotCommandRulesMap()
@@ -1340,7 +1376,28 @@ kettu.on('botChannel.reply', async (event) => {
   }
 
   if (event.payload.status === 'accepted') {
-    console.info(`Sending eyes reaction for ${repo}#${number}`)
+    if (runtime.acceptedReaction !== 'none') {
+      console.info(`Sending ${runtime.acceptedReaction} reaction for ${repo}#${number}`)
+      await kettu.call('network.ws.send', {
+        id: runtime.socketId,
+        data: JSON.stringify({
+          type: 'reply',
+          deliveryId: event.deliveryId ?? '',
+          repo,
+          number,
+          installationId,
+          commentId: meta?.commentId ?? null,
+          reaction: runtime.acceptedReaction,
+        }),
+      })
+    }
+    return
+  }
+
+  const rawBody = String(event.payload.body ?? '').trim()
+  const isAckStub = !event.payload.title && ACK_ONLY_BODY_RE.test(rawBody)
+  if (runtime.doneReaction !== 'none') {
+    console.info(`Sending ${runtime.doneReaction} done reaction for ${repo}#${number}`)
     await kettu.call('network.ws.send', {
       id: runtime.socketId,
       data: JSON.stringify({
@@ -1350,10 +1407,13 @@ kettu.on('botChannel.reply', async (event) => {
         number,
         installationId,
         commentId: meta?.commentId ?? null,
-        reaction: 'eyes',
+        reaction: runtime.doneReaction,
       }),
     })
-    return
+    if (isAckStub) {
+      console.info(`Suppressed ack-only text comment for ${repo}#${number} (covered by ${runtime.doneReaction})`)
+      return
+    }
   }
 
   const header = event.payload.title ? `**${event.payload.title}**\n\n` : ''
@@ -1410,7 +1470,15 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
     await closeSocket()
     await reportAllStatus('off', null)
   } else if (action === 'saveGlobalDefaults') {
-    await saveGlobalRequireTrigger(Boolean(msg.requireTrigger))
+    if (typeof msg.requireTrigger === 'boolean') {
+      await saveGlobalRequireTrigger(msg.requireTrigger)
+    }
+    if (msg.acceptedReaction !== undefined || msg.doneReaction !== undefined) {
+      await saveReactionSettings(
+        msg.acceptedReaction === undefined ? runtime.acceptedReaction : String(msg.acceptedReaction),
+        msg.doneReaction === undefined ? runtime.doneReaction : String(msg.doneReaction),
+      )
+    }
   } else if (action === 'saveBotRepos') {
     const connectionId = typeof msg.connectionId === 'string' ? msg.connectionId.trim() : ''
     if (connectionId && entries.has(connectionId)) {

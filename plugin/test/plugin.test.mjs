@@ -491,6 +491,68 @@ test('sidebar saveBotTrigger overrides modal command and supports mixed per-Bot 
   assert.equal(afterGlobalSnap.defaultRequireTrigger, false)
   assert.equal(afterGlobalSnap.bots.find((b) => b.connectionId === 'conn-plugin').requireTrigger, false)
 
+  // Configure custom accepted/done reactions and verify ack-only stub is suppressed
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: { type: 'saveGlobalDefaults', acceptedReaction: 'rocket', doneReaction: '+1' },
+  })
+  const reactSnap = plugin.posted.at(-1).message.snapshot
+  assert.equal(reactSnap.acceptedReaction, 'rocket')
+  assert.equal(reactSnap.doneReaction, '+1')
+
+  const beforeWsCount = plugin.wsSent.length
+  await plugin.emit('botChannel.reply', {
+    channel: 'github',
+    connection: 'conn-bug',
+    botId: 'bot-bug',
+    botName: '你来找Bug',
+    botHandle: 'bug',
+    chatId: 'sealos-apps/manta',
+    threadId: 'sealos-apps/manta#30',
+    messageId: 'issue:30',
+    deliveryId: 'd-manta-hit',
+    replyMode: 'summary',
+    payload: { status: 'accepted', body: '' },
+  })
+  assert.equal(JSON.parse(plugin.wsSent.at(-1).data).reaction, 'rocket')
+
+  await plugin.emit('botChannel.reply', {
+    channel: 'github',
+    connection: 'conn-bug',
+    botId: 'bot-bug',
+    botName: '你来找Bug',
+    botHandle: 'bug',
+    chatId: 'sealos-apps/manta',
+    threadId: 'sealos-apps/manta#30',
+    messageId: 'issue:30',
+    deliveryId: 'd-manta-hit',
+    replyMode: 'summary',
+    payload: { status: 'done', body: '收到' },
+  })
+  assert.equal(plugin.wsSent.length - beforeWsCount, 2)
+  assert.equal(JSON.parse(plugin.wsSent.at(-1).data).reaction, '+1')
+  assert.equal(JSON.parse(plugin.wsSent.at(-1).data).body, undefined)
+
+  await plugin.emit('botChannel.reply', {
+    channel: 'github',
+    connection: 'conn-bug',
+    botId: 'bot-bug',
+    botName: '你来找Bug',
+    botHandle: 'bug',
+    chatId: 'sealos-apps/manta',
+    threadId: 'sealos-apps/manta#30',
+    messageId: 'issue:30',
+    deliveryId: 'd-manta-hit',
+    replyMode: 'summary',
+    payload: { status: 'done', body: 'Root cause found: missing null check.' },
+  })
+  assert.equal(plugin.wsSent.length - beforeWsCount, 4)
+  assert.equal(JSON.parse(plugin.wsSent.at(-2).data).reaction, '+1')
+  assert.match(JSON.parse(plugin.wsSent.at(-1).data).body, /Root cause found/)
+
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
 })
