@@ -1,5 +1,11 @@
 # 更新日志
 
+## 0.7.3 - 2027-01-01
+
+- 仓库默认 `README.md` 改为简体中文（英文移至 `README.en.md`），控制台 UI 与缺失语言环境变量默认回退为 `zh-CN`。
+- 安装说明前置为「直接发 GitHub 链接给 Kettu Agent 安装最新版本」，同时保留 Release `.zip` 直链下载导入。
+- 升级 `plugin-release.yml` 支持在 GitHub Actions 手动输入版本号自动同步更新 `plugin.json`、`main.js` 版本注释及双语 `CHANGELOG`，默认输出中文 Release 说明；新增本地一键发版脚本 `scripts/release.sh`。
+
 ## 0.7.2 - 2027-01-01
 
 - 将中转服务地址与网络权限切换到 Sealos 美西区（`https://regokokhxkvd.usw-1.sealos.app`），解决 GitHub Webhook 投递到北京区跨境建连失败的问题。
