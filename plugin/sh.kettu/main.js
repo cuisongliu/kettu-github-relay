@@ -862,6 +862,9 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
 
   if (action === 'login') {
     await beginOAuthLogin(locale, frame)
+  } else if (action === 'cancelLogin') {
+    stopOAuthPoll()
+    runtime.oauthError = null
   } else if (action === 'logout') {
     stopOAuthPoll()
     const auth = await readStoredAuth()

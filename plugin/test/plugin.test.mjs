@@ -28,6 +28,10 @@ test('signed-out console detects OAuth readiness and handles oauth_missing', asy
   })
   await missingOAuth.emit('ui.message', { view: 'status', frame: 'f2', params: {}, locale: 'en', message: { type: 'load' } })
   assert.equal(missingOAuth.posted[0].message.snapshot.status, 'oauth_missing')
+
+  // cancelLogin clears pending OAuth state cleanly
+  await readyToLogin.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'cancelLogin' } })
+  assert.equal(readyToLogin.posted.at(-1).message.snapshot.oauthPending, false)
 })
 
 test('sharedApp botChannel.test requires GitHub sign-in when signed out, succeeds when signed in', async () => {
