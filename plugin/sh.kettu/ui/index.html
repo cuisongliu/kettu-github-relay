@@ -263,6 +263,16 @@
       border-color: var(--text-primary, #18181b);
       font-weight: 500;
     }
+    .rule-prefix-input {
+      width: 108px;
+      padding: 2px 8px;
+      border: 1px solid var(--border-default, #d4d4d8);
+      border-radius: 999px;
+      background: var(--bg-surface, #fff);
+      color: var(--text-primary, #18181b);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+    }
     .rule-preset-bar {
       display: flex;
       align-items: center;
@@ -729,6 +739,16 @@
         { action: 'label', command: '/标签, /打标签', roles: ['owner', 'maintainer'] },
         { action: 'unlabel', command: '/去标签, /删标签', roles: ['owner', 'maintainer'] },
       ],
+      prow_prefix: [
+        { action: 'label', command: '/kind', labelPrefix: 'kind/', roles: ['owner', 'maintainer'] },
+        { action: 'unlabel', command: '/remove-kind', labelPrefix: 'kind/', roles: ['owner', 'maintainer'] },
+        { action: 'label', command: '/priority', labelPrefix: 'priority/', roles: ['owner', 'maintainer'] },
+        { action: 'unlabel', command: '/remove-priority', labelPrefix: 'priority/', roles: ['owner', 'maintainer'] },
+        { action: 'label', command: '/area', labelPrefix: 'area/', roles: ['owner', 'maintainer'] },
+        { action: 'unlabel', command: '/remove-area', labelPrefix: 'area/', roles: ['owner', 'maintainer'] },
+        { action: 'label', command: '/triage', labelPrefix: 'triage/', roles: ['owner', 'maintainer'] },
+        { action: 'unlabel', command: '/remove-triage', labelPrefix: 'triage/', roles: ['owner', 'maintainer'] },
+      ],
     }
 
     const isZh = () => String(currentLocale || '').toLowerCase().startsWith('zh')
@@ -807,6 +827,7 @@
             repos: Array.isArray(r.repos) && r.repos.length > 0 ? [...r.repos] : null,
             action,
             roles,
+            labelPrefix: typeof r.labelPrefix === 'string' ? r.labelPrefix : '',
           }
         })
       }
@@ -989,6 +1010,7 @@
               <button class="ops-preset-btn" type="button" data-rule-preset="recommended">${t('GitHub 常用全套', 'Full GitHub set')}</button>
               <button class="ops-preset-btn" type="button" data-rule-preset="compact_en">${t('精简英文', 'Compact EN')}</button>
               <button class="ops-preset-btn" type="button" data-rule-preset="zh_only">${t('仅中文快捷', 'Chinese only')}</button>
+              <button class="ops-preset-btn" type="button" data-rule-preset="prow_prefix">${t('Prow 标签规范', 'Prow prefixes')}</button>
             </div>
             <div class="rule-list">
               ${trigDraft.rules
@@ -1065,6 +1087,7 @@
                       <option value="label" ${ruleAction === 'label' ? 'selected' : ''}>${t('加标签', 'Label')}</option>
                       <option value="unlabel" ${ruleAction === 'unlabel' ? 'selected' : ''}>${t('去标签', 'Unlabel')}</option>
                     </select>
+                    ${ruleAction === 'label' || ruleAction === 'unlabel' ? `<input class="rule-prefix-input" type="text" data-rule-prefix="${idx}" maxlength="30" placeholder="${t('前缀如 kind/', 'Prefix kind/')}" value="${esc(r.labelPrefix || '')}" title="${t('留空则不加前缀；填 kind/ 时 /kind bug 自动拼成 kind/bug', 'Optional prefix prepended to labels')}" />` : ''}
                     <button class="rule-scope-btn ${ruleRepos ? 'scoped' : ''}" type="button" data-rule-scope-toggle="${idx}">${esc(scopeBtnLabel)} ${isOpen ? '▴' : '▾'}</button>
                     ${rolePillsHtml}
                     ${ruleRepos ? `<span class="trigger-hint">${esc(ruleRepos.slice(0, 2).join(', '))}${ruleRepos.length > 2 ? ` +${ruleRepos.length - 2}` : ''}</span>` : ''}
@@ -1422,9 +1445,13 @@
             if (!preset) return
             if (!rulesDraft) rulesDraft = []
             for (const item of preset) {
-              const existingIdx = rulesDraft.findIndex((r) => r.action === item.action)
+              const itemPrefix = item.labelPrefix || ''
+              const existingIdx = rulesDraft.findIndex(
+                (r) => r.action === item.action && (r.labelPrefix || '') === itemPrefix,
+              )
               if (existingIdx >= 0) {
                 rulesDraft[existingIdx].command = item.command
+                rulesDraft[existingIdx].labelPrefix = itemPrefix
               } else if (rulesDraft.length < 20) {
                 rulesDraft.push({
                   command: item.command,
@@ -1432,6 +1459,7 @@
                   repos: null,
                   action: item.action,
                   roles: [...item.roles],
+                  labelPrefix: itemPrefix,
                 })
               }
             }
@@ -1453,6 +1481,16 @@
             triggerDirty = true
             triggerBanner = ''
             render()
+          }
+        })
+        document.querySelectorAll('input[data-rule-prefix]').forEach((el) => {
+          el.oninput = (e) => {
+            const idx = Number(el.getAttribute('data-rule-prefix'))
+            if (!rulesDraft || !rulesDraft[idx]) return
+            rulesDraft[idx].labelPrefix = e.target.value
+            triggerDirty = true
+            triggerBanner = ''
+            if (btnSaveTrig) btnSaveTrig.disabled = false
           }
         })
         document.querySelectorAll('input[data-rule-role]').forEach((el) => {
@@ -1547,6 +1585,9 @@
                   repos: Array.isArray(r.repos) && r.repos.length > 0 ? r.repos : null,
                 }
                 if (action !== 'none') item.action = action
+                if ((action === 'label' || action === 'unlabel') && String(r.labelPrefix || '').trim()) {
+                  item.labelPrefix = String(r.labelPrefix).trim()
+                }
                 if (Array.isArray(r.roles)) item.roles = [...r.roles]
                 return item
               })

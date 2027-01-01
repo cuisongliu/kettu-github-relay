@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **支持 Prow 风格标签前缀（`labelPrefix`，零服务端变更）**：加/去标签规则新增可选 `labelPrefix` 字段（自动补全末尾 `/` 并防重，如 `/kind bug` → `kind/bug`、`/kind kind/bug` 不重复拼接）；一键写入新增 **「Prow 标签规范」** 模板（`kind/`、`priority/`、`area/`、`triage/` 加/去标签规则），与无前缀 `/label` / `/tag` / `/标签` 并存互不覆盖。
+
 - **修复「只在写了指令时触发」无法保存 Bug**：`btnSaveTrig` 在读取 `reqTriggerDraft` 前误将其清空为 `null`，导致始终保存为 `false`；现已改为先捕获 `nextReqTrigger` 再清空草稿并补齐回归单测。
 - **全部事件与防抖设置下沉至每个 Bot（插件设置页彻底清空）**：移除 `plugin.json` 中最后 6 项全局设置（`events` / `ciActions` / `ciFailuresOnly` / `issueActions` / `prActions` / `eventDedupSeconds`），在每个 Bot 卡片内新增折叠式 **「事件与防抖」** 面板，独立持久化至 `storage`（`bot_event_settings`，跨重载自动恢复）并按 Bot 通过 `hello.bots[i].events` 实时同步中转服务。
 - **写指令改为一键写入上方 Bot 指令列表（取消内置与独立卡片）**：移除底部独立的「快捷写指令与角色权限」卡片，改为在每个 Bot 的「指令」框内提供一键写入模板（`GitHub 常用全套` / `精简英文` / `仅中文快捷`），直接作为可编辑规则插入当前 Bot 列表；每条规则支持动作类型（`普通触发` / `指派` / `取消指派` / `加标签` / `去标签`）、限定仓库与独立角色勾选（`owner` / `maintainer` / `other`），未配置时不再内置拦截评论。

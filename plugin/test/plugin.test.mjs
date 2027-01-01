@@ -36,6 +36,8 @@ test('manifest cleanly separates plugin install from console (Plan A)', () => {
   assert.doesNotMatch(uiHtml, /id="global-req-trigger"/, 'top global requireTrigger checkbox must be removed')
   assert.doesNotMatch(uiHtml, /快捷写指令与角色权限/, 'standalone bottom issue-ops card must be removed in favor of quick-insert buttons')
   assert.match(uiHtml, /data-rule-preset="recommended"/, 'quick-insert preset button should live inside the Bot command box')
+  assert.match(uiHtml, /data-rule-preset="prow_prefix"/, 'Prow label prefix preset button should live inside the Bot command box')
+  assert.match(uiHtml, /data-rule-prefix/, 'optional labelPrefix input should render on label/unlabel rules')
   assert.match(uiHtml, /btn-toggle-events/, 'collapsible per-Bot events & debounce box should exist inside the Bot card')
   const saveBlockMatch = uiHtml.match(/if \(btnSaveTrig\) \{[\s\S]*?\n\s{8}\}/)
   assert.ok(saveBlockMatch, 'btnSaveTrig handler must exist')
@@ -1633,4 +1635,117 @@ test('per-Bot event settings, requireTrigger save, and unified quick-insert writ
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
+})
+
+test('Prow labelPrefix prepends kind/priority/area/triage without double-prefixing and coexists with raw /label', async () => {
+  let socketId = ''
+  const sentFrames = []
+  const plugin = loadPlugin(PLUGIN_DIR, {
+    storage: AUTH_STORAGE,
+    credentials: { 'conn-bug': { trigger: '/bug' } },
+    botsList: () => ({
+      bots: [{ id: 'bot-bug', handle: 'bug', name: '你来找Bug', paused: false, isDefault: true, replyMode: 'summary', scope: [] }],
+      defaultBotId: 'bot-bug',
+      roles: true,
+    }),
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        ok: true,
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketId = socket.id
+    },
+    wsSend: (frame) => sentFrames.push(JSON.parse(frame.data)),
+  })
+
+  await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_BUG })
+  await plugin.emit('network.ws.open', { id: socketId })
+
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotTrigger',
+      connectionId: 'conn-bug',
+      requireTrigger: true,
+      rules: [
+        { command: '/label', prompt: '', repos: null, action: 'label', roles: ['owner', 'maintainer'] },
+        { command: '/kind', prompt: '', repos: null, action: 'label', labelPrefix: 'kind', roles: ['owner', 'maintainer'] },
+        { command: '/remove-kind', prompt: '', repos: null, action: 'unlabel', labelPrefix: 'kind/', roles: ['owner', 'maintainer'] },
+        { command: '/priority', prompt: '', repos: null, action: 'label', labelPrefix: 'priority/', roles: ['owner', 'maintainer'] },
+        { command: '/area', prompt: '', repos: null, action: 'label', labelPrefix: 'area/', roles: ['owner', 'maintainer'] },
+        { command: '/triage', prompt: '', repos: null, action: 'label', labelPrefix: 'triage/', roles: ['owner', 'maintainer'] },
+      ],
+    },
+  })
+
+  const savedRules = plugin.storage.get('bot_command_rules')?.['conn-bug']
+  assert.equal(savedRules.find((r) => r.command === '/kind').labelPrefix, 'kind/', 'missing trailing slash should normalize to kind/')
+
+  // Simulated reload preserves labelPrefix rules seamlessly
+  let socketId2 = ''
+  const reloadFrames = []
+  const reloaded = loadPlugin(PLUGIN_DIR, {
+    storage: Object.fromEntries(plugin.storage.entries()),
+    credentials: { 'conn-bug': { trigger: '/bug' } },
+    botsList: () => ({
+      bots: [{ id: 'bot-bug', handle: 'bug', name: '你来找Bug', paused: false, isDefault: true, replyMode: 'summary', scope: [] }],
+      defaultBotId: 'bot-bug',
+      roles: true,
+    }),
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        ok: true,
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketId2 = socket.id
+    },
+    wsSend: (frame) => reloadFrames.push(JSON.parse(frame.data)),
+  })
+  await reloaded.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'load' } })
+  await reloaded.emit('network.ws.open', { id: socketId2 })
+
+  await reloaded.emit('network.ws.message', {
+    id: socketId2,
+    data: JSON.stringify({
+      type: 'delivery',
+      deliveryId: 'prow-1',
+      event: 'issue_comment',
+      action: 'created',
+      installationId: 199869985,
+      repo: 'sealos-apps/manta',
+      number: 135,
+      title: 'Prow prefix test',
+      state: 'open',
+      labels: [],
+      commentId: 601,
+      authorId: '4150905',
+      authorLogin: 'cuisongliu',
+      authorRole: 'owner',
+      fromBot: false,
+      mentionHandle: null,
+      summary: '/label raw-tag /kind bug KIND/bug /remove-kind stale /priority p0 /area ui /triage accepted',
+      url: 'https://github.com/sealos-apps/manta/issues/135#issuecomment-601',
+      createdAt: '2027-01-01T00:00:00Z',
+    }),
+  })
+
+  const opsFrame = reloadFrames.find((f) => f.type === 'issue_ops' && f.deliveryId === 'prow-1')
+  assert.ok(opsFrame, 'should dispatch prefixed label ops after reload')
+  assert.deepEqual(opsFrame.ops.addLabels, ['raw-tag', 'kind/bug', 'priority/p0', 'area/ui', 'triage/accepted'])
+  assert.deepEqual(opsFrame.ops.removeLabels, ['kind/stale'])
+
+  await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
 })
