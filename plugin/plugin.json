@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "github-relay-bot",
   "displayName": "GitHub Relay Bot",
-  "version": "0.7.3",
+  "version": "0.7.4",
   "description": "GitHub webhooks via Sealos relay, OAuth, per-Bot repos.",
   "author": { "name": "cuisongliu" },
   "homepage": "https://github.com/cuisongliu/kettu-github-relay",
@@ -29,12 +29,30 @@
       "settings": [
         {
           "key": "events",
-          "type": "string",
-          "title": { "en": "Events (optional)", "zh-CN": "监听事件（可选）" },
+          "type": "multiselect",
+          "default": [
+            "issues",
+            "issue_comment",
+            "pull_request",
+            "pull_request_review",
+            "pull_request_review_comment",
+            "check_run",
+            "workflow_run"
+          ],
+          "title": { "en": "Subscribed events", "zh-CN": "监听事件（多选）" },
           "description": {
-            "en": "Comma-separated events. Leave empty for defaults.",
-            "zh-CN": "逗号分隔，留空默认监听 Issue / PR / Review / CI。"
-          }
+            "en": "Select which GitHub webhook events trigger Bots. Changes sync live.",
+            "zh-CN": "勾选要触发 Bot 的 GitHub 事件，修改后实时同步到中转服务。"
+          },
+          "options": [
+            { "value": "issues", "title": { "en": "Issues", "zh-CN": "Issue 动态（issues）" } },
+            { "value": "issue_comment", "title": { "en": "Issue / PR comments", "zh-CN": "Issue / PR 评论（issue_comment）" } },
+            { "value": "pull_request", "title": { "en": "Pull requests", "zh-CN": "Pull Request（pull_request）" } },
+            { "value": "pull_request_review", "title": { "en": "PR reviews", "zh-CN": "PR 审查（pull_request_review）" } },
+            { "value": "pull_request_review_comment", "title": { "en": "PR review comments", "zh-CN": "PR 行内评论（pull_request_review_comment）" } },
+            { "value": "check_run", "title": { "en": "Check runs (CI)", "zh-CN": "CI 检查（check_run）" } },
+            { "value": "workflow_run", "title": { "en": "Workflow runs (Actions)", "zh-CN": "Actions 运行（workflow_run）" } }
+          ]
         }
       ],
       "botChannels": [

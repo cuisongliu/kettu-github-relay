@@ -1,7 +1,7 @@
 // @ts-check
 
 /**
- * GitHub Relay Bot plugin (v0.7.3):
+ * GitHub Relay Bot plugin (v0.7.4):
  * - Clean install: no `page: true` clutter on the plugin page and zero network calls on load.
  * - Console lives in the sidebar `GitHub` page (`sidebar.page`) and command palette (`open-console`).
  * - Sign in ONCE with GitHub OAuth (zero manual URL/Token).
@@ -136,9 +136,10 @@ function normalizeNote(raw) {
 
 async function readEventsSetting() {
   try {
-    const raw = String((await kettu.call('settings.get', 'events')) ?? '').trim()
-    const parsed = splitList(raw)
-      .map((e) => e.toLowerCase())
+    const raw = await kettu.call('settings.get', 'events')
+    const items = Array.isArray(raw) ? raw.map((v) => String(v)) : splitList(String(raw ?? ''))
+    const parsed = items
+      .map((e) => e.trim().toLowerCase())
       .filter((e) => /^[a-z0-9_]+$/.test(e))
     return parsed.length > 0 ? [...new Set(parsed)] : [...DEFAULT_EVENTS]
   } catch {
@@ -1154,6 +1155,15 @@ kettu.on('action.run', async ({ action }) => {
     return undefined
   }
   return undefined
+})
+
+kettu.on('settings.changed', async ({ key }) => {
+  if (key !== 'events') return
+  runtime.events = await readEventsSetting()
+  console.info(`Updated subscribed events: ${runtime.events.join(', ')}`)
+  if (runtime.connected && runtime.socketId) {
+    await sendHello().catch((err) => console.warn(`hello refresh after events change failed: ${errorMessage(err)}`))
+  }
 })
 
 kettu.on('view.data', async (request) => {
