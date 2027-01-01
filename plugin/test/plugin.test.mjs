@@ -558,6 +558,115 @@ test('sidebar saveBotTrigger overrides modal command and supports mixed per-Bot 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
 })
 
+test('per-Bot label filter supports multiple labels with OR and AND modes', async () => {
+  let socketId = ''
+  const plugin = loadPlugin(PLUGIN_DIR, {
+    storage: AUTH_STORAGE,
+    credentials: {
+      'conn-bug': { trigger: '' },
+      'conn-plugin': { trigger: '' },
+    },
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketId = socket.id
+    },
+    botsInbound: () => ({ accepted: true, action: 'routed' }),
+  })
+
+  await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_BUG })
+  await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_PLUGIN })
+  await plugin.emit('network.ws.open', { id: socketId })
+
+  // conn-bug: AND (`bug` && `P0`)
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: { type: 'saveBotLabels', connectionId: 'conn-bug', labels: ['bug', 'P0'], mode: 'and' },
+  })
+  // conn-plugin: OR (`feature` || `docs`)
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: { type: 'saveBotLabels', connectionId: 'conn-plugin', labels: ['feature', 'docs'], mode: 'or' },
+  })
+
+  const snap = plugin.posted.at(-1).message.snapshot
+  assert.deepEqual(snap.bots.find((b) => b.connectionId === 'conn-bug').labelFilter, { labels: ['bug', 'P0'], mode: 'and' })
+  assert.deepEqual(snap.bots.find((b) => b.connectionId === 'conn-plugin').labelFilter, { labels: ['feature', 'docs'], mode: 'or' })
+
+  const base = {
+    type: 'delivery',
+    event: 'issues',
+    action: 'labeled',
+    installationId: 199869985,
+    repo: 'sealos-apps/manta',
+    number: 50,
+    title: 'Label test',
+    state: 'open',
+    commentId: null,
+    authorId: '4150905',
+    authorLogin: 'cuisongliu',
+    authorRole: 'owner',
+    fromBot: false,
+    mentionHandle: null,
+    summary: 'testing labels',
+    url: 'https://github.com/sealos-apps/manta/issues/50',
+    createdAt: '2027-01-01T00:00:00Z',
+  }
+
+  // Only `bug` -> fails AND for conn-bug and fails OR for conn-plugin
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'l-1', labels: ['bug'] }),
+  })
+  assert.equal(plugin.inbounds.length, 0)
+
+  // `BUG` + `p0` (case-insensitive) -> hits conn-bug only
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'l-2', labels: ['BUG', 'p0'] }),
+  })
+  assert.equal(plugin.inbounds.length, 1)
+  assert.equal(plugin.inbounds[0].connection, 'conn-bug')
+
+  // `docs` -> hits conn-plugin only
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'l-3', labels: ['docs'] }),
+  })
+  assert.equal(plugin.inbounds.length, 2)
+  assert.equal(plugin.inbounds[1].connection, 'conn-plugin')
+
+  // Clear conn-bug filter -> `chore` now reaches conn-bug
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: { type: 'saveBotLabels', connectionId: 'conn-bug', filter: null },
+  })
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'l-4', labels: ['chore'] }),
+  })
+  assert.equal(plugin.inbounds.length, 3)
+  assert.equal(plugin.inbounds[2].connection, 'conn-bug')
+
+  await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
+  await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
+})
+
 test('olderKettu compatibility drops bot and non-owner deliveries while allowing owner', async () => {
   let socketId = ''
   const plugin = loadPlugin(PLUGIN_DIR, {
