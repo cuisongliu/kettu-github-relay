@@ -147,34 +147,73 @@
     .scope-meta { color: var(--text-secondary, #52525b); font-size: 11.5px; margin-top: 4px; }
     .trigger-box {
       display: flex;
+      flex-direction: column;
+      gap: 9px;
+      background: var(--bg-subtle, #f4f4f5);
+      border: 1px solid var(--border-default, #e4e4e7);
+      border-radius: 10px;
+      padding: 12px;
+      margin: 8px 0 12px;
+    }
+    .trigger-head {
+      display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 10px;
       flex-wrap: wrap;
-      background: var(--bg-subtle, #f4f4f5);
-      border: 1px solid var(--border-default, #e4e4e7);
-      border-radius: 10px;
-      padding: 10px 12px;
-      margin: 8px 0 12px;
     }
-    .trigger-fields {
+    .trigger-head-left {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 12px;
       flex-wrap: wrap;
-      flex: 1;
-      min-width: 220px;
     }
     .trigger-label { font-size: 12px; font-weight: 600; white-space: nowrap; }
+    .rule-list { display: flex; flex-direction: column; gap: 7px; }
+    .rule-row {
+      display: flex;
+      align-items: flex-start;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
     .trigger-input {
-      width: 156px;
-      padding: 5px 9px;
+      width: 132px;
+      flex-shrink: 0;
+      padding: 6px 9px;
       border: 1px solid var(--border-default, #d4d4d8);
       border-radius: 7px;
       background: var(--bg-surface, #fff);
       color: var(--text-primary, #18181b);
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 12px;
+    }
+    .prompt-input {
+      flex: 1;
+      min-width: 180px;
+      padding: 6px 9px;
+      border: 1px solid var(--border-default, #d4d4d8);
+      border-radius: 7px;
+      background: var(--bg-surface, #fff);
+      color: var(--text-primary, #18181b);
+      font-family: inherit;
+      font-size: 12px;
+      resize: vertical;
+      min-height: 31px;
+      line-height: 1.4;
+    }
+    .rule-remove {
+      flex-shrink: 0;
+      padding: 5px 9px;
+      font-size: 12px;
+      line-height: 1.2;
+      color: var(--text-secondary, #52525b);
+    }
+    .trigger-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
     }
     .trigger-toggle {
       display: inline-flex;
@@ -186,7 +225,7 @@
       white-space: nowrap;
     }
     .trigger-toggle input { margin: 0; accent-color: var(--text-primary, #18181b); }
-    .trigger-hint { width: 100%; font-size: 11px; color: var(--text-secondary, #52525b); }
+    .trigger-hint { font-size: 11px; color: var(--text-secondary, #52525b); }
   </style>
 </head>
 <body>
@@ -202,7 +241,8 @@
     /** @type {Set<string> | null} */
     let draftSet = null
     let dirty = false
-    let triggerDraft = null
+    /** @type {Array<{ command: string; prompt: string }> | null} */
+    let rulesDraft = null
     let reqTriggerDraft = null
     let triggerDirty = false
     let savedBanner = ''
@@ -258,10 +298,15 @@
     }
 
     function ensureTriggerDraft(bot) {
-      if (!bot) return { trigger: '', requireTrigger: false }
-      if (triggerDraft === null) triggerDraft = bot.trigger || `/${bot.botHandle}`
+      if (!bot) return { rules: [], requireTrigger: false }
+      if (rulesDraft === null) {
+        const src = Array.isArray(bot.rules) && bot.rules.length > 0
+          ? bot.rules
+          : [{ command: bot.trigger || `/${bot.botHandle}`, prompt: '' }]
+        rulesDraft = src.map((r) => ({ command: String(r.command || ''), prompt: String(r.prompt || '') }))
+      }
       if (reqTriggerDraft === null) reqTriggerDraft = Boolean(bot.requireTrigger)
-      return { trigger: triggerDraft, requireTrigger: reqTriggerDraft }
+      return { rules: rulesDraft, requireTrigger: reqTriggerDraft }
     }
 
     function sourceHint(bot) {
@@ -340,19 +385,35 @@
       const hasTriggerOverride = activeBot && (activeBot.triggerSource === 'console' || activeBot.requireTriggerSource === 'console')
       const triggerBoxHtml = activeBot
         ? `<div class="trigger-box">
-            <div class="trigger-fields">
-              <label class="trigger-label" for="trigger-input">${t('指派指令', 'Dispatch')}</label>
-              <input class="trigger-input" type="text" id="trigger-input" maxlength="60" placeholder="/bug / /xa" value="${esc(trigDraft.trigger)}" />
-              <label class="trigger-toggle">
-                <input type="checkbox" id="trigger-req" ${trigDraft.requireTrigger ? 'checked' : ''} />
-                <span>${t('仅含指派指令时触发此 Bot', 'Only trigger on this command')}</span>
-              </label>
+            <div class="trigger-head">
+              <div class="trigger-head-left">
+                <span class="trigger-label">${t('指派指令与专属提示词', 'Dispatch commands & prompts')}</span>
+                <label class="trigger-toggle">
+                  <input type="checkbox" id="trigger-req" ${trigDraft.requireTrigger ? 'checked' : ''} />
+                  <span>${t('仅含以上指令时触发此 Bot', 'Only trigger on these commands')}</span>
+                </label>
+              </div>
+              <button class="sm" id="btn-add-rule">${t('+ 添加指令', '+ Add command')}</button>
             </div>
-            <div class="actions">
-              ${hasTriggerOverride ? `<button class="sm" id="btn-reset-trigger">${t('恢复默认', 'Reset')}</button>` : ''}
-              <button class="primary sm" id="btn-save-trigger" ${!triggerDirty ? 'disabled' : ''}>${t('保存指令', 'Save')}</button>
+            <div class="rule-list">
+              ${trigDraft.rules
+                .map(
+                  (r, idx) => `
+                <div class="rule-row">
+                  <input class="trigger-input" type="text" data-rule-cmd="${idx}" maxlength="60" placeholder="/bug / /xa" value="${esc(r.command)}" />
+                  <textarea class="prompt-input" rows="1" data-rule-prompt="${idx}" maxlength="1000" placeholder="${t('专属提示词（可留空，留空则直接透传原消息）', 'Optional prompt (leave empty to pass message as-is)')}">${esc(r.prompt)}</textarea>
+                  <button class="rule-remove" type="button" data-rule-del="${idx}" title="${t('删除此指令', 'Remove')}">×</button>
+                </div>`,
+                )
+                .join('')}
             </div>
-            <div class="trigger-hint">${triggerBanner ? `<span class="saved-note">${esc(triggerBanner)}</span>` : esc(triggerSourceHint(activeBot))}</div>
+            <div class="trigger-foot">
+              <span class="trigger-hint">${triggerBanner ? `<span class="saved-note">${esc(triggerBanner)}</span>` : esc(triggerSourceHint(activeBot))}</span>
+              <div class="actions">
+                ${hasTriggerOverride ? `<button class="sm" id="btn-reset-trigger">${t('恢复默认', 'Reset')}</button>` : ''}
+                <button class="primary sm" id="btn-save-trigger" ${!triggerDirty ? 'disabled' : ''}>${t('保存指令', 'Save')}</button>
+              </div>
+            </div>
           </div>`
         : ''
       const q = searchQuery.trim().toLowerCase()
@@ -479,7 +540,7 @@
           activeConnectionId = cid
           draftSet = null
           dirty = false
-          triggerDraft = null
+          rulesDraft = null
           reqTriggerDraft = null
           triggerDirty = false
           savedBanner = ''
@@ -503,16 +564,49 @@
       }
 
       if (activeBot) {
-        const trigInput = document.getElementById('trigger-input')
         const trigReq = document.getElementById('trigger-req')
+        const btnAddRule = document.getElementById('btn-add-rule')
         const btnSaveTrig = document.getElementById('btn-save-trigger')
         const btnResetTrig = document.getElementById('btn-reset-trigger')
-        if (trigInput) {
-          trigInput.oninput = (e) => {
-            triggerDraft = e.target.value
+        document.querySelectorAll('input[data-rule-cmd]').forEach((el) => {
+          el.oninput = (e) => {
+            const idx = Number(el.getAttribute('data-rule-cmd'))
+            if (!rulesDraft || !rulesDraft[idx]) return
+            rulesDraft[idx].command = e.target.value
             triggerDirty = true
             triggerBanner = ''
             if (btnSaveTrig) btnSaveTrig.disabled = false
+          }
+        })
+        document.querySelectorAll('textarea[data-rule-prompt]').forEach((el) => {
+          el.oninput = (e) => {
+            const idx = Number(el.getAttribute('data-rule-prompt'))
+            if (!rulesDraft || !rulesDraft[idx]) return
+            rulesDraft[idx].prompt = e.target.value
+            triggerDirty = true
+            triggerBanner = ''
+            if (btnSaveTrig) btnSaveTrig.disabled = false
+          }
+        })
+        document.querySelectorAll('button[data-rule-del]').forEach((el) => {
+          el.onclick = () => {
+            const idx = Number(el.getAttribute('data-rule-del'))
+            if (!rulesDraft) return
+            rulesDraft.splice(idx, 1)
+            if (rulesDraft.length === 0) rulesDraft.push({ command: '', prompt: '' })
+            triggerDirty = true
+            triggerBanner = ''
+            render()
+          }
+        })
+        if (btnAddRule) {
+          btnAddRule.onclick = () => {
+            if (!rulesDraft) rulesDraft = []
+            if (rulesDraft.length >= 20) return
+            rulesDraft.push({ command: '', prompt: '' })
+            triggerDirty = true
+            triggerBanner = ''
+            render()
           }
         }
         if (trigReq) {
@@ -525,30 +619,31 @@
         }
         if (btnSaveTrig) {
           btnSaveTrig.onclick = () => {
-            const val = String(triggerDraft ?? '').trim()
+            const cleaned = (rulesDraft || [])
+              .map((r) => ({ command: String(r.command || '').trim(), prompt: String(r.prompt || '').trim() }))
+              .filter((r) => r.command.length > 0)
             triggerDirty = false
-            triggerBanner = t(
-              `已保存 @${activeBot.botHandle} 的指派指令：${val || activeBot.defaultTrigger}`,
-              `Saved dispatch command for @${activeBot.botHandle}: ${val || activeBot.defaultTrigger}`,
-            )
+            triggerBanner = cleaned.length > 0
+              ? t(`已保存 @${activeBot.botHandle} 的 ${cleaned.length} 条指派指令`, `Saved ${cleaned.length} command rules for @${activeBot.botHandle}`)
+              : t(`已清空自定义指令，恢复 @${activeBot.botHandle} 默认`, `Cleared custom rules; restored @${activeBot.botHandle} default`)
             send({
               type: 'saveBotTrigger',
               connectionId: activeBot.connectionId,
-              trigger: val || null,
+              rules: cleaned.length > 0 ? cleaned : null,
               requireTrigger: Boolean(reqTriggerDraft),
             })
           }
         }
         if (btnResetTrig) {
           btnResetTrig.onclick = () => {
-            triggerDraft = null
+            rulesDraft = null
             reqTriggerDraft = null
             triggerDirty = false
             triggerBanner = t(`已恢复 @${activeBot.botHandle} 为弹窗与全局默认`, `Reset @${activeBot.botHandle} to defaults`)
             send({
               type: 'saveBotTrigger',
               connectionId: activeBot.connectionId,
-              trigger: null,
+              rules: null,
               requireTrigger: null,
             })
           }
@@ -609,9 +704,9 @@
       const btnReconnect = document.getElementById('btn-reconnect')
       if (btnReconnect) btnReconnect.onclick = () => { loading = true; render(); send({ type: 'reconnect' }) }
       const btnRefresh = document.getElementById('btn-refresh')
-      if (btnRefresh) btnRefresh.onclick = () => { draftSet = null; dirty = false; triggerDraft = null; reqTriggerDraft = null; triggerDirty = false; savedBanner = ''; triggerBanner = ''; loading = true; render(); send({ type: 'load' }) }
+      if (btnRefresh) btnRefresh.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; savedBanner = ''; triggerBanner = ''; loading = true; render(); send({ type: 'load' }) }
       const btnLogout = document.getElementById('btn-logout')
-      if (btnLogout) btnLogout.onclick = () => { draftSet = null; dirty = false; triggerDraft = null; reqTriggerDraft = null; triggerDirty = false; savedBanner = ''; triggerBanner = ''; loading = true; render(); send({ type: 'logout' }) }
+      if (btnLogout) btnLogout.onclick = () => { draftSet = null; dirty = false; rulesDraft = null; reqTriggerDraft = null; triggerDirty = false; savedBanner = ''; triggerBanner = ''; loading = true; render(); send({ type: 'logout' }) }
     }
 
     if (typeof kettu !== 'undefined') {
@@ -622,7 +717,7 @@
           snapshot = msg.snapshot
           if (!dirty) draftSet = null
           if (!triggerDirty) {
-            triggerDraft = null
+            rulesDraft = null
             reqTriggerDraft = null
           }
           render()

@@ -15,7 +15,7 @@ Clean install, Orca-style GitHub OAuth sign-in, **per-Bot independent repository
 1. Installing does **not** prompt for login or call the network.
 2. Open the **GitHub** page in Kettu's left sidebar (or search **Open GitHub Relay Console**) and click **Sign in with GitHub** once.
 3. Add GitHub under any Bot's **Settings › External Channels › + Connect GitHub** (optional **dispatch command**, e.g. `/bug`, `/xa`, `!fix`; empty defaults to `/<handle>`).
-4. Switch between Bots in the sidebar **GitHub** page to edit each Bot's **dispatch command** (`/bug`, `/xa`), toggle **Only trigger on this command** independently per Bot, and select repositories across orgs.
+4. Switch between Bots in the sidebar **GitHub** page to configure **multiple dispatch commands** per Bot (e.g. `/bug`, `/xa`), each with its own **optional prompt** (leave blank to pass through as-is), toggle **Only trigger on these commands** independently per Bot, and select repositories across orgs.
 
 ## Data flow disclosure
 

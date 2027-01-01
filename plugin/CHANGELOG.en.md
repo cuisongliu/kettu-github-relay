@@ -2,7 +2,7 @@
 
 ## 0.8.2 - 2027-01-01
 
-- **Inline per-Bot dispatch command editor**: Added a dispatch command input (e.g. `/bug`, `/xa`), per-Bot **Only trigger on this command** switch, Save, and Reset controls directly inside the sidebar **GitHub** console, overriding modal/global defaults and updating channel status rows live.
+- **Inline multi-command dispatch rules & optional prompts**: Added a multi-row editor inside the sidebar **GitHub** console so each Bot can define multiple commands (e.g. `/bug`, `/xa`, `/fix`), each with its own **optional prompt** (leave empty to pass the GitHub message through as-is), plus a per-Bot **Only trigger on these commands** toggle, Save, and Reset controls. Matched prompts are prepended outside `<github-untrusted-content>`.
 - **Per-Bot mixed routing**: On the same repository, Bots can independently choose strict command-only vs. permissive routing (e.g. `/bug` routes only to the bug Bot, `/xa` only to the requirements Bot, and plain comments only to permissive Bots).
 - **Clearer wording**: Standardized UI copy to **Dispatch command** / **指派指令** with `/bug` and `/xa` examples.
 
