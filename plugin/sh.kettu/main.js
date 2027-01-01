@@ -39,6 +39,16 @@ const DEFAULT_EVENTS = [
   'check_run',
   'workflow_run',
 ]
+const CI_EVENTS = new Set(['check_run', 'workflow_run'])
+const DEFAULT_CI_ACTIONS = ['completed']
+const CI_FAILURE_STATES = new Set([
+  'failure',
+  'timed_out',
+  'cancelled',
+  'action_required',
+  'startup_failure',
+  'stale',
+])
 const MAX_BODY_CHARS = 12_000
 const MAX_REPLY_CHARS = 64_000
 const MAX_KEY_TITLE_CHARS = 120
@@ -94,6 +104,8 @@ const MAX_DELIVERY_META = 500
 
 const runtime = {
   events: [...DEFAULT_EVENTS],
+  ciActions: [...DEFAULT_CI_ACTIONS],
+  ciFailuresOnly: false,
   requireTrigger: false,
   acceptedReaction: 'eyes',
   doneReaction: 'none',
@@ -249,6 +261,40 @@ async function readEventsSetting() {
   }
 }
 
+async function readCiFilterSettings() {
+  try {
+    const rawActions = await kettu.call('settings.get', 'ciActions')
+    const items = Array.isArray(rawActions) ? rawActions.map((v) => String(v)) : splitList(String(rawActions ?? ''))
+    const parsed = items
+      .map((a) => a.trim().toLowerCase())
+      .filter((a) => /^[a-z0-9_]+$/.test(a))
+    runtime.ciActions = parsed.length > 0 ? [...new Set(parsed)] : [...DEFAULT_CI_ACTIONS]
+  } catch {
+    runtime.ciActions = [...DEFAULT_CI_ACTIONS]
+  }
+  try {
+    runtime.ciFailuresOnly = (await kettu.call('settings.get', 'ciFailuresOnly')) === true
+  } catch {
+    runtime.ciFailuresOnly = false
+  }
+}
+
+/** @param {DeliveryEnvelope} delivery */
+function matchesCiFilter(delivery) {
+  const ev = String(delivery.event ?? '').toLowerCase()
+  if (!CI_EVENTS.has(ev)) return true
+  const action = String(delivery.action ?? '').toLowerCase()
+  if (runtime.ciActions.length > 0 && !runtime.ciActions.includes(action)) {
+    return false
+  }
+  if (runtime.ciFailuresOnly) {
+    if (action !== 'completed') return false
+    const state = String(delivery.state ?? '').toLowerCase()
+    if (!CI_FAILURE_STATES.has(state)) return false
+  }
+  return true
+}
+
 /**
  * @typedef {{
  *   id: string
@@ -339,6 +385,7 @@ async function ensureRestored() {
       }
 
       runtime.events = await readEventsSetting()
+      await readCiFilterSettings()
       runtime.requireTrigger = await readRequireTriggerSetting()
       await readReactionSettings()
       runtime.botRepos = await readBotReposMap()
@@ -1008,6 +1055,7 @@ function matchEntriesWithRule(delivery) {
   const wantEvent = delivery.event.toLowerCase()
   const eventOk = runtime.events.length === 0 || runtime.events.some((ev) => ev.toLowerCase() === wantEvent)
   if (!eventOk) return []
+  if (!matchesCiFilter(delivery)) return []
 
   const all = [...entries.values()].filter((entry) => {
     const scope = resolveEffectiveScope(entry.ref.id)
@@ -1565,6 +1613,7 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
   }
 
   runtime.events = await readEventsSetting()
+  await readCiFilterSettings()
   runtime.requireTrigger = await readRequireTriggerSetting()
   await readReactionSettings()
   runtime.botRepos = await readBotReposMap()
@@ -1845,6 +1894,11 @@ kettu.on('action.run', async ({ action }) => {
 })
 
 kettu.on('settings.changed', async ({ key }) => {
+  if (key === 'ciActions' || key === 'ciFailuresOnly') {
+    await readCiFilterSettings()
+    console.info(`Updated CI filter: actions=[${runtime.ciActions.join(', ')}] failuresOnly=${runtime.ciFailuresOnly}`)
+    return
+  }
   if (key !== 'events') return
   runtime.events = await readEventsSetting()
   console.info(`Updated subscribed events: ${runtime.events.join(', ')}`)
