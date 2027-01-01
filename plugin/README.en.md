@@ -2,13 +2,15 @@
 
 Clean install, Orca-style GitHub OAuth sign-in, **per-Bot independent repository selection**, and native Kettu role & model controls.
 
-## Install (no clone needed)
+## Install
 
-1. **Send the GitHub link directly to a Kettu Agent (latest version)**:
+1. **From Kettu Marketplace (recommended)**: search for **GitHub Live Bot** (`@cuisongliu/github-relay-bot`) and click **Install**.
+2. **Or send the GitHub link to a Kettu Agent**:
    ```text
-   Install the latest GitHub Live Bot plugin: https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
+   Install the latest GitHub Live Bot plugin:
+   https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
    ```
-2. **Or download the `.zip`**: grab **`github-relay-bot.zip`** from the [latest GitHub Release](https://github.com/cuisongliu/kettu-github-relay/releases/latest/download/github-relay-bot.zip) and import via **Marketplace › Add › From a folder or file…**.
+3. **Or download the `.zip`**: grab **`github-relay-bot.zip`** from the [latest GitHub Release](https://github.com/cuisongliu/kettu-github-relay/releases/latest/download/github-relay-bot.zip) and import via **Marketplace › Add › From a folder or file…**.
 
 ## Quick start
 
