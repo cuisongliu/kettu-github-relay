@@ -21,6 +21,7 @@ const STORAGE_BOT_TRIGGERS_KEY = 'bot_triggers'
 const STORAGE_BOT_COMMAND_RULES_KEY = 'bot_command_rules'
 const STORAGE_BOT_LABEL_FILTERS_KEY = 'bot_label_filters'
 const STORAGE_BOT_REQ_TRIGGER_KEY = 'bot_require_trigger'
+const STORAGE_KNOWN_CONNECTIONS_KEY = 'known_connections'
 const STORAGE_GLOBAL_REQ_TRIGGER_KEY = 'default_require_trigger'
 const STORAGE_ACCEPTED_REACTION_KEY = 'accepted_reaction'
 const STORAGE_DONE_REACTION_KEY = 'done_reaction'
@@ -123,6 +124,11 @@ const runtime = {
 
 /** @type {Map<string, BotEntry>} */
 const entries = new Map()
+/** @type {Set<string>} Connections explicitly stopped during this script lifetime (not resurrected on UI refresh). */
+const stoppedInThisRun = new Set()
+/** @type {Promise<void> | null} */
+let restorePromise = null
+let restoreDone = false
 /** @type {Map<string, { installationId: number | null; repo: string; number: number; commentId: number | null }>} */
 const deliveryMeta = new Map()
 
@@ -241,6 +247,195 @@ async function readEventsSetting() {
   } catch {
     return [...DEFAULT_EVENTS]
   }
+}
+
+/**
+ * @typedef {{
+ *   id: string
+ *   botId: string
+ *   botName: string
+ *   botHandle: string
+ *   channelTrigger: string
+ *   note: string
+ *   knowsRoles: boolean
+ * }} PersistedConnection
+ */
+
+/** @returns {Promise<Record<string, PersistedConnection>>} */
+async function readKnownConnectionsMap() {
+  try {
+    const raw = await kettu.call('storage.get', STORAGE_KNOWN_CONNECTIONS_KEY)
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      /** @type {Record<string, PersistedConnection>} */
+      const out = {}
+      for (const [k, v] of Object.entries(raw)) {
+        if (!v || typeof v !== 'object' || Array.isArray(v)) continue
+        const obj = /** @type {Record<string, unknown>} */ (v)
+        const id = typeof obj.id === 'string' && obj.id.trim() ? obj.id.trim() : k.trim()
+        if (!id) continue
+        out[id] = {
+          id,
+          botId: String(obj.botId ?? '').trim(),
+          botName: String(obj.botName ?? '').trim(),
+          botHandle: String(obj.botHandle ?? '').trim(),
+          channelTrigger: clip(String(obj.channelTrigger ?? '').replace(/\s+/g, ' ').trim(), 60),
+          note: normalizeNote(obj.note),
+          knowsRoles: obj.knowsRoles === true,
+        }
+      }
+      return out
+    }
+  } catch {
+    // Ignore storage read failure.
+  }
+  return {}
+}
+
+/** @param {BotEntry} entry */
+async function saveKnownConnection(entry) {
+  const next = await readKnownConnectionsMap()
+  next[entry.ref.id] = {
+    id: entry.ref.id,
+    botId: entry.ref.botId,
+    botName: entry.ref.botName,
+    botHandle: entry.ref.botHandle,
+    channelTrigger: entry.channelTrigger,
+    note: entry.note,
+    knowsRoles: entry.knowsRoles,
+  }
+  await kettu.call('storage.set', STORAGE_KNOWN_CONNECTIONS_KEY, next)
+}
+
+/** @param {string} connectionId */
+async function removeKnownConnection(connectionId) {
+  const next = await readKnownConnectionsMap()
+  if (!Object.prototype.hasOwnProperty.call(next, connectionId)) return
+  delete next[connectionId]
+  await kettu.call('storage.set', STORAGE_KNOWN_CONNECTIONS_KEY, next)
+}
+
+/**
+ * Seamlessly restores previously active Bot connections after a plugin reload/upgrade
+ * without requiring the user to toggle each Bot's channel switch off and on.
+ * - Fresh installs (`known_connections` empty or signed out) perform zero network calls.
+ * - Verifies each saved connection against `bots.list` so genuinely disabled Bots stay off
+ *   and are pruned from storage.
+ */
+async function ensureRestored() {
+  if (restoreDone) return
+  if (restorePromise) return restorePromise
+  restorePromise = (async () => {
+    try {
+      const auth = await readStoredAuth()
+      if (!auth) {
+        restoreDone = true
+        return
+      }
+      const known = await readKnownConnectionsMap()
+      const savedList = Object.values(known)
+      if (savedList.length === 0) {
+        restoreDone = true
+        return
+      }
+
+      runtime.events = await readEventsSetting()
+      runtime.requireTrigger = await readRequireTriggerSetting()
+      await readReactionSettings()
+      runtime.botRepos = await readBotReposMap()
+      runtime.botTriggers = await readBotTriggersMap()
+      runtime.botCommandRules = await readBotCommandRulesMap()
+      runtime.botLabelFilters = await readBotLabelFiltersMap()
+      runtime.botRequireTrigger = await readBotRequireTriggerMap()
+
+      const isZh = await isAppZh()
+      let restoredCount = 0
+
+      for (const saved of savedList) {
+        if (entries.has(saved.id) || stoppedInThisRun.has(saved.id)) continue
+        let knowsRoles = saved.knowsRoles
+        try {
+          const list = await kettu.call('bots.list', { channel: CHANNEL_ID, connection: saved.id })
+          if (!Array.isArray(list?.bots) || list.bots.length === 0) {
+            await removeKnownConnection(saved.id)
+            continue
+          }
+          knowsRoles = list.roles === true
+        } catch (err) {
+          console.warn(`Restore check failed for ${saved.id}: ${errorMessage(err)}`)
+          continue
+        }
+
+        let channelTrigger = saved.channelTrigger
+        let note = saved.note
+        try {
+          const creds = await kettu.call('bots.credentials', { channel: CHANNEL_ID, connection: saved.id })
+          if (creds && typeof creds === 'object') {
+            channelTrigger = clip(String(creds.trigger ?? channelTrigger).replace(/\s+/g, ' ').trim(), 60)
+            note = creds.note !== undefined ? normalizeNote(creds.note) : note
+          }
+        } catch (err) {
+          console.warn(`Restore credentials unavailable for ${saved.id}: ${errorMessage(err)}`)
+          continue
+        }
+
+        if (entries.has(saved.id) || stoppedInThisRun.has(saved.id)) continue
+        const resolved = resolveEffectiveCommandRules(saved.id, channelTrigger, saved.botHandle)
+        const ref = { id: saved.id, botId: saved.botId, botName: saved.botName, botHandle: saved.botHandle }
+        const identity = buildIdentity(auth, saved.id, resolved.trigger, note, isZh)
+        /** @type {BotEntry} */
+        const entry = { ref, channelTrigger, trigger: resolved.trigger, rules: resolved.rules, note, knowsRoles, identity }
+        entries.set(saved.id, entry)
+        if (saved.botHandle) {
+          runtime.hostId = saved.botHandle.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 64)
+        }
+        restoredCount++
+      }
+
+      if (entries.size > 0) {
+        try {
+          const check = await fetchRelayState(auth.token)
+          if (check.ok) {
+            runtime.appSlug = typeof check.data?.appSlug === 'string' && check.data.appSlug ? check.data.appSlug : runtime.appSlug
+            const installs = Array.isArray(check.data?.installations) ? check.data.installations : []
+            runtime.authorizedRepoCount = installs.reduce(
+              (sum, item) => sum + (Array.isArray(item?.repositories) ? item.repositories.length : 0),
+              0,
+            )
+            for (const entry of entries.values()) {
+              entry.identity = buildIdentity(auth, entry.ref.id, entry.trigger, entry.note, isZh)
+            }
+          } else if (check.errorCode === 'unauthorized') {
+            await clearStoredAuth()
+            await reportAllStatus(
+              'error',
+              isZh ? '登录已失效，请在左侧栏重新登录' : 'Session expired — sign in again.',
+            )
+            restoreDone = true
+            return
+          }
+        } catch (err) {
+          console.warn(`Relay state check during restore failed: ${errorMessage(err)}`)
+        }
+
+        if (runtime.connected && runtime.socketId) {
+          await sendHello().catch(() => {})
+          await reportAllStatus('connected', null)
+        } else if (!runtime.socketId && runtime.reconnectTimer === null) {
+          runtime.retryDelayMs = MIN_RETRY_MS
+          await connectSocket(++runtime.generation)
+        }
+        if (restoredCount > 0) {
+          console.info(`Restored ${restoredCount} active Bot connection(s) seamlessly`)
+        }
+      }
+      restoreDone = true
+    } catch (err) {
+      console.warn(`Seamless restore error: ${errorMessage(err)}`)
+    } finally {
+      restorePromise = null
+    }
+  })()
+  return restorePromise
 }
 
 /** @returns {Promise<StoredAuth | null>} */
@@ -1092,7 +1287,9 @@ function scheduleOAuthPoll(state, sessionCode, locale, frame, attempt) {
             githubId: String(d.githubId ?? ''),
             login: String(d.login ?? 'github-user'),
           })
-          if (entries.size > 0) {
+          restoreDone = false
+          await ensureRestored()
+          if (entries.size > 0 && !runtime.socketId && runtime.reconnectTimer === null) {
             runtime.retryDelayMs = MIN_RETRY_MS
             await connectSocket(++runtime.generation)
           }
@@ -1400,11 +1597,13 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
     return
   }
 
+  stoppedInThisRun.delete(connection.id)
   const knowsRoles = await hostKnowsRoles(connection.id)
   const identity = buildIdentity(auth, connection.id, trigger, note, isZh)
   /** @type {BotEntry} */
   const entry = { ref: connection, channelTrigger, trigger, rules, note, knowsRoles, identity }
   entries.set(connection.id, entry)
+  await saveKnownConnection(entry)
   if (connection.botHandle) {
     runtime.hostId = connection.botHandle.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 64)
   }
@@ -1420,6 +1619,7 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
 
 kettu.on('botChannel.stop', async ({ channel, connection }) => {
   if (channel !== CHANNEL_ID || !connection) return
+  stoppedInThisRun.add(connection)
   entries.delete(connection)
   await reportEntryStatus(connection, 'off', null)
   if (entries.size === 0) {
@@ -1434,6 +1634,9 @@ kettu.on('botChannel.stop', async ({ channel, connection }) => {
 kettu.on('botChannel.reply', async (event) => {
   if (event.channel !== CHANNEL_ID || !event.connection) return
   if (event.payload.status === 'waiting_user' || event.payload.status === 'failed') return
+  if (entries.size === 0) {
+    await ensureRestored()
+  }
   if (!runtime.socketId || !runtime.connected) return
 
   const meta = event.deliveryId ? deliveryMeta.get(event.deliveryId) : undefined
@@ -1526,6 +1729,10 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
   if (action === 'openUrl' && typeof msg.url === 'string' && /^https?:\/\//i.test(msg.url)) {
     await kettu.call('system.open', msg.url)
     return
+  }
+
+  if (action !== 'cancelLogin' && action !== 'logout') {
+    await ensureRestored()
   }
 
   if (action === 'login') {
@@ -1646,6 +1853,7 @@ kettu.on('settings.changed', async ({ key }) => {
 
 kettu.on('view.data', async (request) => {
   if (request.view !== 'status-detail') return undefined
+  await ensureRestored()
   const isZh = isZhLocale(request.locale)
   const snap = await buildConsoleSnapshot()
   const repos = snap.installations.flatMap((item) => (Array.isArray(item.repositories) ? item.repositories : []))
@@ -1726,3 +1934,8 @@ kettu.on('view.action', async ({ action, locale }) => {
   }
   return { error: `Unknown action "${action}"` }
 })
+
+// Auto-restore active Bot connections shortly after plugin reload/upgrade (zero network when none are saved).
+setTimeout(() => {
+  void ensureRestored().catch((err) => console.warn(`Auto-restore failed: ${errorMessage(err)}`))
+}, 10)

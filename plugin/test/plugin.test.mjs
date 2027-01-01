@@ -741,3 +741,105 @@ test('olderKettu compatibility drops bot and non-owner deliveries while allowing
   assert.doesNotMatch(plugin.inbounds[0].text, /<github-untrusted-content/)
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
 })
+
+test('seamless reload restores active Bot connections without toggling switch and prunes disabled ones', async () => {
+  // 1) Start a Bot once — persists `known_connections`
+  let socketId = ''
+  const firstRun = loadPlugin(PLUGIN_DIR, {
+    storage: AUTH_STORAGE,
+    credentials: { 'conn-bug': { trigger: '/bug' } },
+    botsList: () => ({
+      bots: [{ id: 'bot-bug', handle: 'bug', name: '你来找Bug', paused: false, isDefault: true, replyMode: 'summary', scope: [] }],
+      defaultBotId: 'bot-bug',
+      roles: true,
+    }),
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        ok: true,
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 1, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta', 'sealos-apps/sealos'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketId = socket.id
+    },
+  })
+
+  await firstRun.emit('botChannel.start', { channel: 'github', connection: CONN_BUG })
+  const savedKnown = firstRun.storage.get('known_connections')
+  assert.ok(savedKnown?.['conn-bug'], 'botChannel.start should persist known_connections')
+
+  // 2) Simulated plugin reload/upgrade: brand new script instance, NO botChannel.start emitted!
+  //    Also includes a stale connection (`conn-removed`) whose bots.list returns [] -> must be pruned.
+  let restoredSocketId = ''
+  const sentFrames = []
+  const savedStorage = {
+    ...Object.fromEntries(firstRun.storage.entries()),
+    known_connections: {
+      ...savedKnown,
+      'conn-removed': {
+        id: 'conn-removed',
+        botId: 'bot-old',
+        botName: '已关闭Bot',
+        botHandle: 'old',
+        channelTrigger: '/old',
+        note: '',
+        knowsRoles: true,
+      },
+    },
+    bot_repos: { 'conn-bug': ['sealos-apps/manta'] },
+    bot_command_rules: { 'conn-bug': [{ command: '/bug', prompt: 'Check logs', repos: null }] },
+    bot_label_filters: { 'conn-bug': { labels: ['bug'], mode: 'or' } },
+  }
+
+  const reloaded = loadPlugin(PLUGIN_DIR, {
+    storage: savedStorage,
+    credentials: { 'conn-bug': { trigger: '/bug' }, 'conn-removed': { trigger: '/old' } },
+    botsList: (opts) => {
+      if (opts?.connection === 'conn-removed') return { bots: [], defaultBotId: null, roles: true }
+      return {
+        bots: [{ id: 'bot-bug', handle: 'bug', name: '你来找Bug', paused: false, isDefault: true, replyMode: 'summary', scope: [] }],
+        defaultBotId: 'bot-bug',
+        roles: true,
+      }
+    },
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        ok: true,
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 1, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta', 'sealos-apps/sealos'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      restoredSocketId = socket.id
+    },
+    wsSend: (frame) => sentFrames.push(JSON.parse(frame.data)),
+  })
+
+  // Opening the console triggers ensureRestored() immediately even without botChannel.start
+  await reloaded.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'load' } })
+  const snap = reloaded.posted.at(-1).message.snapshot
+  assert.equal(snap.bots.length, 1, 'should restore only still-enabled Bot connections')
+  assert.equal(snap.bots[0].connectionId, 'conn-bug')
+  assert.deepEqual(snap.bots[0].repos, ['sealos-apps/manta'])
+  assert.equal(snap.bots[0].rules[0].command, '/bug')
+  assert.deepEqual(snap.bots[0].labelFilter, { labels: ['bug'], mode: 'or' })
+  assert.equal(reloaded.storage.get('known_connections')?.['conn-removed'], undefined, 'disabled connection must be pruned')
+  assert.ok(restoredSocketId, 'should automatically reopen WebSocket on restore')
+
+  await reloaded.emit('network.ws.open', { id: restoredSocketId })
+  const hello = sentFrames.find((f) => f.type === 'hello')
+  assert.ok(hello, 'restored WS should send hello immediately')
+  assert.equal(hello.bots.length, 1)
+  assert.equal(hello.bots[0].handle, 'bug')
+  assert.deepEqual(hello.bots[0].repos, ['sealos-apps/manta'])
+
+  // 3) Stopping during this run must NOT resurrect on subsequent UI refresh
+  await reloaded.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
+  await reloaded.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'load' } })
+  assert.equal(reloaded.posted.at(-1).message.snapshot.bots.length, 0, 'explicitly stopped Bot must stay stopped during same run')
+})
