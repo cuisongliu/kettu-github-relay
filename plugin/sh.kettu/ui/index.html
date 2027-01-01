@@ -15,7 +15,7 @@
       line-height: 1.5;
       font-size: 13px;
     }
-    .wrap { max-width: 840px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .wrap { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
     .card {
       background: var(--bg-surface, #ffffff);
       border: 1px solid var(--border-default, #e4e4e7);
@@ -27,7 +27,7 @@
     .title { font-size: 16px; font-weight: 600; margin: 0; display: flex; align-items: center; gap: 8px; }
     .hero .title { justify-content: center; font-size: 18px; }
     .sub { color: var(--text-secondary, #52525b); font-size: 12px; margin: 6px 0 0; }
-    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--text-secondary, #a1a1aa); display: inline-block; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--text-secondary, #a1a1aa); display: inline-block; flex-shrink: 0; }
     .dot.ok { background: var(--success, #16a34a); }
     .dot.warn { background: var(--warning, #d97706); }
     .dot.err { background: var(--danger, #dc2626); }
@@ -60,6 +60,40 @@
       border-radius: 10px;
       padding: 12px;
       font-size: 12px;
+    }
+    .hint-box {
+      border: 1px dashed var(--border-default, #d4d4d8);
+      background: var(--bg-subtle, #f4f4f5);
+      border-radius: 10px;
+      padding: 12px 14px;
+      font-size: 12px;
+      color: var(--text-secondary, #52525b);
+    }
+    .bot-tabs {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      margin: 10px 0 12px;
+    }
+    .bot-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 12px;
+      background: var(--bg-app, #fafafa);
+      border: 1px solid var(--border-default, #d4d4d8);
+      color: var(--text-primary, #18181b);
+    }
+    .bot-pill.active {
+      background: var(--text-primary, #18181b);
+      color: var(--bg-surface, #fff);
+      border-color: transparent;
+    }
+    .bot-pill .pill-count {
+      font-size: 11px;
+      opacity: 0.78;
     }
     .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 10px 0; }
     input[type="search"] {
@@ -101,14 +135,16 @@
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
       font-size: 11px;
     }
+    .repo-item.readonly { cursor: default; opacity: 0.85; }
     .repo-item input { margin: 0; accent-color: var(--text-primary, #18181b); }
     .saved-note { color: var(--success, #16a34a); font-size: 12px; }
-    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; }
-    th, td { text-align: left; padding: 7px 6px; border-bottom: 1px solid var(--border-default, #e4e4e7); }
+    table { width: 100%; border-collapse: collapse; margin-top: 8px; font-size: 12px; overflow-x: auto; display: block; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border-default, #e4e4e7); white-space: nowrap; }
     th { color: var(--text-secondary, #52525b); font-weight: 500; }
     .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; }
     .empty { color: var(--text-secondary, #71717a); font-size: 12px; padding: 8px 0; }
     h2 { font-size: 14px; margin: 0; }
+    .scope-meta { color: var(--text-secondary, #52525b); font-size: 11.5px; margin-top: 4px; }
   </style>
 </head>
 <body>
@@ -119,10 +155,12 @@
     let loading = true
     let snapshot = null
     let searchQuery = ''
+    /** @type {string | null} */
+    let activeConnectionId = null
     /** @type {Set<string> | null} */
     let draftSet = null
     let dirty = false
-    let savedBanner = false
+    let savedBanner = ''
 
     const isZh = () => String(currentLocale || '').toLowerCase().startsWith('zh')
     const t = (zh, en) => (isZh() ? zh : en)
@@ -141,14 +179,49 @@
       return (snap.installations || []).flatMap((item) => item.repositories || [])
     }
 
-    function ensureDraft(snap) {
+    function botScopeCountText(bot, total) {
+      if (bot.mode === 'all') return t(`全部 ${total}`, `All ${total}`)
+      if (!Array.isArray(bot.repos) || bot.repos.length === 0) return t('已暂停', 'Paused')
+      return t(`${bot.repos.length} 仓`, `${bot.repos.length}`)
+    }
+
+    function activeBotOf(snap) {
+      const bots = Array.isArray(snap.bots) ? snap.bots : []
+      if (bots.length === 0) {
+        activeConnectionId = null
+        return null
+      }
+      const found = bots.find((b) => b.connectionId === activeConnectionId)
+      if (found) return found
+      activeConnectionId = bots[0].connectionId
+      return bots[0]
+    }
+
+    function ensureDraftForBot(snap, bot) {
       if (draftSet !== null) return draftSet
-      if (Array.isArray(snap.selectedRepos)) {
-        draftSet = new Set(snap.selectedRepos.map((r) => r.toLowerCase()))
-      } else {
+      if (!bot) {
         draftSet = new Set(allReposOf(snap).map((r) => r.toLowerCase()))
+        return draftSet
+      }
+      if (bot.mode === 'all') {
+        draftSet = new Set(allReposOf(snap).map((r) => r.toLowerCase()))
+      } else {
+        draftSet = new Set((bot.repos || []).map((r) => r.toLowerCase()))
       }
       return draftSet
+    }
+
+    function sourceHint(bot) {
+      if (!bot) return ''
+      if (bot.source === 'console') {
+        return bot.mode === 'all'
+          ? t('当前来源：控制台设置（全部已开放仓库）', 'Source: console (all authorized repos)')
+          : t('当前来源：控制台为本 Bot 独立保存', 'Source: saved per Bot in console')
+      }
+      if (bot.source === 'modal') {
+        return t('当前来源：来自渠道弹窗的 repos 字段（点击下方保存可覆盖为本 Bot 可视化勾选）', 'Source: channel modal repos field (save here to override visually)')
+      }
+      return t('当前来源：默认（全部已开放仓库）', 'Source: default (all authorized repos)')
     }
 
     function render() {
@@ -156,7 +229,7 @@
         app.innerHTML = `<div class="card"><div class="sub">${t('正在加载…', 'Loading…')}</div></div>`
         return
       }
-      const snap = snapshot || { status: 'signed_out', installations: [], recentEvents: [], onlineHostIds: [], pendingDeliveries: 0 }
+      const snap = snapshot || { status: 'signed_out', installations: [], bots: [], recentEvents: [], onlineHostIds: [], pendingDeliveries: 0 }
       const alertHtml = snap.errorMessage ? `<div class="alert">${esc(snap.errorMessage)}</div>` : ''
 
       if (snap.status === 'signed_out' || snap.status === 'oauth_missing' || snap.status === 'unreachable') {
@@ -169,14 +242,14 @@
                 ? t('暂时无法连接中转服务', 'Relay server unreachable')
                 : missing
                   ? t('服务端尚未开启 GitHub 登录', 'GitHub OAuth not enabled yet')
-                  : t('GitHub 共享中转', 'GitHub Relay')
+                  : t('GitHub 中转控制台', 'GitHub Relay Console')
             }</h1>
             <p class="sub">${
               down
                 ? esc(snap.relayUrl || '')
                 : missing
                   ? t('请在 Sealos 环境变量补充 GITHUB_APP_CLIENT_ID 与 GITHUB_APP_CLIENT_SECRET 后重启。', 'Set GITHUB_APP_CLIENT_ID and GITHUB_APP_CLIENT_SECRET on Sealos and restart.')
-                  : t('无需填写地址或 Token，登录一次 GitHub 即可查看并勾选要监听的组织和仓库。', 'Sign in once with GitHub to browse and choose which orgs and repos to watch.')
+                  : t('只需登录一次 GitHub，之后在每个 Bot 的「外部渠道」接入 GitHub，即可在这里为不同 Bot 独立勾选监听仓库。', 'Sign in once with GitHub, then add GitHub to any Bot channel to pick repositories independently per Bot.')
             }</p>
             <div class="actions" style="justify-content:center; margin-top:16px">
               ${!missing && !down ? `<button class="primary" id="btn-login">${snap.oauthPending ? t('重新打开 GitHub 登录', 'Retry GitHub sign-in') : t('用 GitHub 登录', 'Sign in with GitHub')}</button>` : ''}
@@ -197,12 +270,25 @@
       }
 
       const installs = snap.installations || []
+      const bots = Array.isArray(snap.bots) ? snap.bots : []
       const allRepos = allReposOf(snap)
-      const selected = ensureDraft(snap)
+      const activeBot = activeBotOf(snap)
+      const selected = ensureDraftForBot(snap, activeBot)
       const q = searchQuery.trim().toLowerCase()
-      const activeMode = Array.isArray(snap.selectedRepos)
-        ? t(`已选 ${snap.selectedRepos.length} / ${allRepos.length}`, `${snap.selectedRepos.length} / ${allRepos.length}`)
-        : t(`全部 (${allRepos.length})`, `All (${allRepos.length})`)
+
+      const botTabsHtml = bots.length > 0
+        ? `<div class="bot-tabs">
+            ${bots.map((b) => `
+              <button class="bot-pill ${activeBot && b.connectionId === activeBot.connectionId ? 'active' : ''}" data-bot="${esc(b.connectionId)}">
+                <span>@${esc(b.botHandle)}</span>
+                <span class="pill-count">${esc(b.botName)} · ${esc(botScopeCountText(b, allRepos.length))}</span>
+              </button>
+            `).join('')}
+          </div>`
+        : `<div class="hint-box" style="margin:10px 0">${t(
+            '当前还没有 Bot 接入 GitHub 渠道。请前往任意 Bot 的 <b>设置 › 外部渠道 › + 连接 GitHub</b>（保留「谁能叫它」与「智能体和模型」），保存后即可回到这里为每个 Bot 分别勾选仓库。',
+            'No Bots are connected to GitHub yet. Go to any Bot’s <b>Settings › Channels › + GitHub</b> to preserve role and model settings, then return here to pick repos per Bot.'
+          )}</div>`
 
       const orgBoxes = installs
         .map((inst) => {
@@ -218,17 +304,20 @@
               <div class="org-head">
                 <div style="display:flex;align-items:center;gap:8px">
                   <span class="org-name">${esc(orgName)}</span>
-                  <span class="badge">${checkedInOrg} / ${orgRepos.length}</span>
+                  <span class="badge">${activeBot ? `${checkedInOrg} / ${orgRepos.length}` : orgRepos.length}</span>
                 </div>
-                <div class="actions">
+                ${activeBot ? `<div class="actions">
                   <button class="sm" data-org-all="${esc(orgName)}">${t('全选本组', 'Select all')}</button>
                   <button class="sm" data-org-none="${esc(orgName)}">${t('清空本组', 'Clear')}</button>
-                </div>
+                </div>` : ''}
               </div>
               <div class="repo-grid">
                 ${filtered
                   .map((r) => {
                     const shortName = r.includes('/') ? r.split('/')[1] : r
+                    if (!activeBot) {
+                      return `<div class="repo-item readonly" title="${esc(r)}"><span>${esc(shortName)}</span></div>`
+                    }
                     const checked = selected.has(r.toLowerCase()) ? 'checked' : ''
                     return `<label class="repo-item" title="${esc(r)}"><input type="checkbox" data-repo="${esc(r)}" ${checked} /><span>${esc(shortName)}</span></label>`
                   })
@@ -271,23 +360,28 @@
           </div>
           <div class="metrics">
             <div class="metric"><div class="metric-label">${t('本机长连接', 'Local WS')}</div><div class="metric-val">${snap.wsConnected ? t('在线', 'On') : t('离线', 'Off')}</div></div>
-            <div class="metric"><div class="metric-label">${t('已开放组织', 'Orgs')}</div><div class="metric-val">${esc(installs.length)}</div></div>
-            <div class="metric"><div class="metric-label">${t('监听范围', 'Listening')}</div><div class="metric-val" style="font-size:15px">${esc(activeMode)}</div></div>
+            <div class="metric"><div class="metric-label">${t('已绑 Bot', 'Bots')}</div><div class="metric-val">${esc(bots.length)}</div></div>
+            <div class="metric"><div class="metric-label">${t('已开放仓库', 'Authorized')}</div><div class="metric-val">${esc(allRepos.length)}</div></div>
             <div class="metric"><div class="metric-label">${t('离线待补发', 'Queued')}</div><div class="metric-val">${esc(snap.pendingDeliveries)}</div></div>
           </div>
         </div>
         ${alertHtml}
         <div class="card">
           <div class="row">
-            <h2>${t('选择要监听的组织和仓库', 'Choose orgs and repositories to watch')}</h2>
-            <div class="actions">
-              <button class="sm" id="btn-listen-all">${t('监听全部', 'Watch all')}</button>
-              <button class="primary sm" id="btn-save-repos" ${!dirty ? 'disabled' : ''}>${t(`保存监听范围（${selected.size}）`, `Save scope (${selected.size})`)}</button>
+            <div>
+              <h2>${activeBot ? t(`为 @${activeBot.botHandle} 独立选择监听仓库`, `Repositories for @${activeBot.botHandle}`) : t('已开放的组织与仓库', 'Authorized orgs and repositories')}</h2>
+              ${activeBot ? `<div class="scope-meta">${esc(sourceHint(activeBot))}</div>` : ''}
             </div>
+            ${activeBot ? `<div class="actions">
+              ${activeBot.source === 'console' && activeBot.modalRepos && activeBot.modalRepos.length > 0 ? `<button class="sm" id="btn-reset-bot">${t('恢复弹窗配置', 'Reset to modal')}</button>` : ''}
+              <button class="sm" id="btn-listen-all">${t('监听全部', 'Watch all')}</button>
+              <button class="primary sm" id="btn-save-repos" ${!dirty ? 'disabled' : ''}>${t(`保存 @${activeBot.botHandle}（${selected.size}）`, `Save @${activeBot.botHandle} (${selected.size})`)}</button>
+            </div>` : ''}
           </div>
+          ${botTabsHtml}
           <div class="toolbar">
             <input type="search" id="repo-search" placeholder="${t('搜索组织或仓库名…', 'Filter orgs or repositories…')}" value="${esc(searchQuery)}" />
-            ${savedBanner ? `<span class="saved-note">${t('已保存并同步到中转服务', 'Saved and synced to relay')}</span>` : ''}
+            ${savedBanner ? `<span class="saved-note">${esc(savedBanner)}</span>` : ''}
           </div>
           ${orgBoxes || `<div class="empty">${t('没有匹配的已开放仓库。', 'No matching authorized repositories.')}</div>`}
         </div>
@@ -296,6 +390,18 @@
           ${eventsHtml}
         </div>
       `
+
+      document.querySelectorAll('button[data-bot]').forEach((el) => {
+        el.onclick = () => {
+          const cid = el.getAttribute('data-bot')
+          if (!cid || cid === activeConnectionId) return
+          activeConnectionId = cid
+          draftSet = null
+          dirty = false
+          savedBanner = ''
+          render()
+        }
+      })
 
       const searchEl = document.getElementById('repo-search')
       if (searchEl) {
@@ -310,63 +416,76 @@
           }
         }
       }
-      document.querySelectorAll('input[data-repo]').forEach((el) => {
-        el.onchange = () => {
-          const r = el.getAttribute('data-repo')
-          if (!r) return
-          if (el.checked) selected.add(r.toLowerCase())
-          else selected.delete(r.toLowerCase())
-          dirty = true
-          savedBanner = false
-          render()
+
+      if (activeBot) {
+        document.querySelectorAll('input[data-repo]').forEach((el) => {
+          el.onchange = () => {
+            const r = el.getAttribute('data-repo')
+            if (!r) return
+            if (el.checked) selected.add(r.toLowerCase())
+            else selected.delete(r.toLowerCase())
+            dirty = true
+            savedBanner = ''
+            render()
+          }
+        })
+        document.querySelectorAll('button[data-org-all]').forEach((el) => {
+          el.onclick = () => {
+            const org = el.getAttribute('data-org-all')
+            const inst = installs.find((i) => i.accountLogin === org)
+            for (const r of inst?.repositories || []) selected.add(r.toLowerCase())
+            dirty = true
+            savedBanner = ''
+            render()
+          }
+        })
+        document.querySelectorAll('button[data-org-none]').forEach((el) => {
+          el.onclick = () => {
+            const org = el.getAttribute('data-org-none')
+            const inst = installs.find((i) => i.accountLogin === org)
+            for (const r of inst?.repositories || []) selected.delete(r.toLowerCase())
+            dirty = true
+            savedBanner = ''
+            render()
+          }
+        })
+        const btnListenAll = document.getElementById('btn-listen-all')
+        if (btnListenAll) {
+          btnListenAll.onclick = () => {
+            draftSet = null
+            dirty = false
+            savedBanner = t(`已将 @${activeBot.botHandle} 设为监听全部并同步`, `Set @${activeBot.botHandle} to watch all`)
+            send({ type: 'saveBotRepos', connectionId: activeBot.connectionId, repos: null })
+          }
         }
-      })
-      document.querySelectorAll('button[data-org-all]').forEach((el) => {
-        el.onclick = () => {
-          const org = el.getAttribute('data-org-all')
-          const inst = installs.find((i) => i.accountLogin === org)
-          for (const r of inst?.repositories || []) selected.add(r.toLowerCase())
-          dirty = true
-          savedBanner = false
-          render()
+        const btnResetBot = document.getElementById('btn-reset-bot')
+        if (btnResetBot) {
+          btnResetBot.onclick = () => {
+            draftSet = null
+            dirty = false
+            savedBanner = t(`已恢复 @${activeBot.botHandle} 的渠道弹窗配置`, `Reset @${activeBot.botHandle} to modal repos`)
+            send({ type: 'resetBotRepos', connectionId: activeBot.connectionId })
+          }
         }
-      })
-      document.querySelectorAll('button[data-org-none]').forEach((el) => {
-        el.onclick = () => {
-          const org = el.getAttribute('data-org-none')
-          const inst = installs.find((i) => i.accountLogin === org)
-          for (const r of inst?.repositories || []) selected.delete(r.toLowerCase())
-          dirty = true
-          savedBanner = false
-          render()
-        }
-      })
-      const btnListenAll = document.getElementById('btn-listen-all')
-      if (btnListenAll) {
-        btnListenAll.onclick = () => {
-          draftSet = null
-          dirty = false
-          savedBanner = true
-          send({ type: 'saveSelectedRepos', repos: null })
+        const btnSaveRepos = document.getElementById('btn-save-repos')
+        if (btnSaveRepos) {
+          btnSaveRepos.onclick = () => {
+            const picked = allRepos.filter((r) => selected.has(r.toLowerCase()))
+            dirty = false
+            savedBanner = t(`已保存 @${activeBot.botHandle} 的 ${picked.length} 个仓库并同步`, `Saved ${picked.length} repos for @${activeBot.botHandle}`)
+            send({ type: 'saveBotRepos', connectionId: activeBot.connectionId, repos: picked })
+          }
         }
       }
-      const btnSaveRepos = document.getElementById('btn-save-repos')
-      if (btnSaveRepos) {
-        btnSaveRepos.onclick = () => {
-          const picked = allRepos.filter((r) => selected.has(r.toLowerCase()))
-          dirty = false
-          savedBanner = true
-          send({ type: 'saveSelectedRepos', repos: picked })
-        }
-      }
+
       const btnInstall = document.getElementById('btn-install')
       if (btnInstall && snap.installUrl) btnInstall.onclick = () => send({ type: 'openUrl', url: snap.installUrl })
       const btnReconnect = document.getElementById('btn-reconnect')
       if (btnReconnect) btnReconnect.onclick = () => { loading = true; render(); send({ type: 'reconnect' }) }
       const btnRefresh = document.getElementById('btn-refresh')
-      if (btnRefresh) btnRefresh.onclick = () => { draftSet = null; dirty = false; loading = true; render(); send({ type: 'load' }) }
+      if (btnRefresh) btnRefresh.onclick = () => { draftSet = null; dirty = false; savedBanner = ''; loading = true; render(); send({ type: 'load' }) }
       const btnLogout = document.getElementById('btn-logout')
-      if (btnLogout) btnLogout.onclick = () => { draftSet = null; dirty = false; loading = true; render(); send({ type: 'logout' }) }
+      if (btnLogout) btnLogout.onclick = () => { draftSet = null; dirty = false; savedBanner = ''; loading = true; render(); send({ type: 'logout' }) }
     }
 
     if (typeof kettu !== 'undefined') {

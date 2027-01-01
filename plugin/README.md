@@ -1,9 +1,18 @@
 # GitHub Relay Bot (Kettu Plugin)
 
-Orca-style GitHub App relay: **zero manual URL or Token entry**. Click **Sign in with GitHub** once in the console, pick your repositories on GitHub, and share one live connection across all Kettu Bots.
+Clean install, Orca-style GitHub OAuth sign-in, **per-Bot independent repository selection**, and native Kettu role & model controls.
+
+## Quick start
+
+1. Install this plugin — installing does **not** prompt for login or call the network.
+2. Open the **GitHub** page in Kettu's left sidebar (or search **Open GitHub Relay Console**) and click **Sign in with GitHub** once.
+3. Add GitHub under any Bot's **Settings › External Channels › + Connect GitHub** (keeps **Who may ask** and **Agent & model**).
+4. Switch between Bots in the sidebar **GitHub** page to select different repositories for each Bot. Each channel row displays its own live connection status and active repo scope.
 
 ## Data flow disclosure
 
-- Connects **only** to `https://stgxuaxuewyn.sealosbja.site` (`network:stgxuaxuewyn.sealosbja.site` — normal permission, downgraded from `network.custom`).
+- Connects **only** to `https://stgxuaxuewyn.sealosbja.site` (`network:stgxuaxuewyn.sealosbja.site` — normal permission).
 - **Zero secrets are committed in this repository.** Any GitHub user may sign in; the server isolates `/v1/state`, WebSocket deliveries, and replies strictly to repositories returned by GitHub's `/user/installations` for that user. Revocable `kgr_*` session tokens are stored only as SHA-256 hashes server-side and in local Kettu `storage`.
 - Never calls `api.github.com` directly, never reads local files, never runs shell commands, and never relays data through Kettu Cloud.
+
+See the full repository guide in [../README.md](../README.md) ([中文说明](../README.zh-CN.md)).

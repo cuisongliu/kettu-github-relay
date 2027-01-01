@@ -1,5 +1,12 @@
 # 更新日志
 
+## 0.6.0 - 2027-01-01
+
+- **纯安装零打扰（方案 A）**：移除 `status` 视图的 `page: true`，安装插件不再占满插件详情页；完整控制台迁移到 **左侧栏「GitHub」页面（`sidebar.page`）** 并新增命令面板快捷入口（`open-console`）。
+- **按 Bot 独立选仓**：将单份全局 `selected_repos` 升级为 `bot_repos[connectionId]`，支持在控制台切换不同 Bot 分别勾选各自监听仓库；取消全选保存（0 仓）时自动将该 Bot 从服务端订阅移除以实现独立暂停，也支持一键恢复渠道弹窗的 `repos` 设置。
+- **渠道行状态增强**：`bots.channelStatus` 与 `identity.label` 实时显示每个 Bot 的当前仓库范围与登录账号。
+- 补齐仓库根目录与插件目录双语使用说明（`README.md`、`README.zh-CN.md`、`plugin/README*.md`）。
+
 ## 0.5.0 - 2027-01-01
 
 - **完整保留 Kettu 原生「谁能叫它」与「智能体和模型」设置**：恢复按 Bot 独立 `connection` 模式，但移除 URL/Token 输入框，仅保留 1 个可选「仅监听这些仓库」字段（留空自动跟随控制台勾选）。
