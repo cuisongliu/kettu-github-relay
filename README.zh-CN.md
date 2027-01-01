@@ -14,35 +14,53 @@
 - **完整保留 Kettu 原生设置**：保留 `botChannels[].connection` 模式，因此每个 Bot 都能独立配置 **「谁能叫它」** 与 **「智能体和模型」**；外部渠道列表通过 `bots.channelStatus` 实时回显每个 Bot 的在线状态与当前监听范围。
 - **多租户隔离安全**：支持公开使用；服务端按 GitHub `/user/installations` 严格隔离每个人有权访问的仓库、投递记录与回复权限。
 
+## 如何安装这个插件
+
+本仓库为 monorepo（同时包含 `plugin/` 和 `server/`），安装时请务必选择 **`plugin/` 子目录**（不要选仓库根目录）。
+
+### 方式一：从本地文件夹安装（推荐）
+
+1. 克隆仓库到本机（任意目录即可，建议固定位置方便后续更新）：
+   ```bash
+   git clone https://github.com/cuisongliu/kettu-github-relay.git
+   ```
+2. 打开 Kettu，进入 **Marketplace（市场）› Add（添加）› From a folder or file…（从文件夹或文件…）**，选择 `kettu-github-relay/plugin` 目录。
+3. 核对权限卡片（`bots.bridge`、`network:regokokhxkvd.usw-1.sealos.app`、`system.open`）后点击 **Install（安装）**。
+4. 安装过程**不会**自动弹出登录，也不会发起任何网络请求。
+
+> **后续更新**：在克隆目录执行 `git pull`，然后在 Kettu 插件列表/详情页菜单点 **Reload（重新加载）** 即可，已保存的登录态、设置与选仓记录会保留。（本地目录安装不会自动更新。）
+
+### 方式二：让 Kettu Agent 帮你安装
+
+在任意拥有目录读取权限的 Kettu 对话中，告诉 Agent 你克隆的 `kettu-github-relay/plugin` 绝对路径，让它调用 `install_extension` 安装，你在弹出的权限卡片上点确认即可。
+
+> **说明**：目前插件尚未发布到 Kettu 市场，请使用以上本地目录方式安装。
+
 ## Kettu 插件使用说明
 
-### 1. 安装插件
-- 在 Kettu 中安装本仓库的 `plugin/` 目录（或市场包）。
-- 安装过程仅确认权限（`bots.bridge`、`network:regokokhxkvd.usw-1.sealos.app`、`system.open`），**不会自动弹出登录或连接中转服务**。
-
-### 2. 一键登录 GitHub（只需一次）
+### 1. 一键登录 GitHub（只需一次）
 - 点击 Kettu 左侧边栏的 **「GitHub」** 页面（或按 `Cmd/Ctrl + K` 搜索 **「打开 GitHub 中转控制台」**）。
 - 点击 **「用 GitHub 登录」**，在浏览器完成 OAuth 授权。
 - 若需给 GitHub App 增加或移除组织/仓库授权，点控制台右上角 **「在 GitHub 增删授权」**。
 
-### 3. 将 GitHub 加入任意 Bot 的外部渠道
+### 2. 将 GitHub 加入任意 Bot 的外部渠道
 - 进入目标 Bot 的 **设置 › 外部渠道 › + 连接 GitHub**。
 - **连接备注（可选）**：可留空，或填简短标签（如 `前端组`），会显示在渠道状态行。*（Kettu `connection` 模式要求至少保留 1 个静态字段，且不支持动态多选下拉；跨组织选仓统一在左侧栏「GitHub」完成。）*
 - 按需设置 **「谁能叫它」**（你 / 维护者 / 其他人）和 **「智能体和模型」**，点保存。
   - *说明：若尚未登录，保存校验会提示你先到左侧栏「GitHub」完成一次登录。*
 
-### 4. 为不同 Bot 分别勾选不同仓库
+### 3. 为不同 Bot 分别勾选不同仓库
 - 回到左侧栏 **「GitHub」** 页面，顶部会出现所有已接入 GitHub 渠道的 Bot 切换胶囊（例如 `@plugin`、`@bug`）。
 - 选中某个 Bot → 搜索/按组织勾选该 Bot 要监听的仓库 → 点 **「保存 @handle（N）」**。
 - 变更会立刻同步到中转服务，并刷新 **Bot › 外部渠道** 行里的状态标签（如 `@cuisongliu · sealos-apps/manta`、`全部 43 仓` 或 `已暂停（0 仓）`）。
 - 如果想临时暂停某个 Bot 而不删除渠道，把该 Bot 的仓库全部取消勾选并保存即可（插件会将其从服务端订阅中移除，不再误接消息）。
 
-### 5. 触发与回复规则
+### 4. 触发与回复规则
 - 默认监听事件：`issues`、`issue_comment`、`pull_request`、`pull_request_review`、`pull_request_review_comment`、`check_run`、`workflow_run`（可在插件 **设置 › 监听事件** 中自定义）。
 - 在 Issue / PR 评论中写 `@handle` 会优先路由到对应 Bot；未点名时投递给所有订阅了该仓库的 Bot。
 - 任务被接收后，GitHub App 会先回 👀（`eyes`），完成后以 `<app>[bot]` 身份回复。
 
-### 6. 常见问题排查
+### 5. 常见问题排查
 - **提示未登录 / 登录已失效**：打开左侧栏「GitHub」重新点「用 GitHub 登录」。
 - **看不到某个组织或仓库**：确认 GitHub App 已安装到该组织/仓库，然后点「刷新」（或「在 GitHub 增删授权」）。
 - **外部渠道显示离线 / 重连**：打开左侧栏「GitHub」查看「本机长连接」状态并点「重连」；如中转服务重启过，确认 `GET /health` 返回正常。

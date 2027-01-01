@@ -2,9 +2,16 @@
 
 Clean install, Orca-style GitHub OAuth sign-in, **per-Bot independent repository selection**, and native Kettu role & model controls.
 
+## Install
+
+1. Clone `https://github.com/cuisongliu/kettu-github-relay.git`.
+2. In Kettu, open **Marketplace › Add › From a folder or file…** and select this **`plugin/`** folder (not the repo root).
+3. Review permissions (`bots.bridge`, `network:regokokhxkvd.usw-1.sealos.app`, `system.open`) and click **Install**.
+4. To update later: `git pull` and click **Reload** in the plugin's menu (settings and storage persist).
+
 ## Quick start
 
-1. Install this plugin — installing does **not** prompt for login or call the network.
+1. Installing does **not** prompt for login or call the network.
 2. Open the **GitHub** page in Kettu's left sidebar (or search **Open GitHub Relay Console**) and click **Sign in with GitHub** once.
 3. Add GitHub under any Bot's **Settings › External Channels › + Connect GitHub** (keeps **Who may ask** and **Agent & model**).
 4. Switch between Bots in the sidebar **GitHub** page to select different repositories for each Bot. Each channel row displays its own live connection status and active repo scope.
