@@ -2,13 +2,23 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "github-relay-bot",
   "displayName": "GitHub Relay Bot",
-  "version": "0.7.5",
+  "version": "0.7.6",
   "description": "GitHub webhooks via Sealos relay, OAuth, per-Bot repos.",
-  "author": { "name": "cuisongliu" },
+  "author": {
+    "name": "cuisongliu"
+  },
   "homepage": "https://github.com/cuisongliu/kettu-github-relay",
   "repository": "https://github.com/cuisongliu/kettu-github-relay",
   "license": "MIT",
-  "keywords": ["github", "bot", "webhook", "oauth", "sealos", "channel", "relay"],
+  "keywords": [
+    "github",
+    "bot",
+    "webhook",
+    "oauth",
+    "sealos",
+    "channel",
+    "relay"
+  ],
   "locales": {
     "zh-CN": {
       "title": "GitHub 自建中转 Bot",
@@ -26,7 +36,10 @@
       "format": 1,
       "category": "bots",
       "kettu": ">=0.1.98 || 0.0.0",
-      "title": { "en": "GitHub Relay Bot", "zh-CN": "GitHub 自建中转 Bot" },
+      "title": {
+        "en": "GitHub Relay Bot",
+        "zh-CN": "GitHub 自建中转 Bot"
+      },
       "description": {
         "en": "Sidebar GitHub console, per-Bot repos, and native roles.",
         "zh-CN": "侧栏 GitHub 控制台、按 Bot 选仓并保留角色模型。"
@@ -51,19 +64,64 @@
             "check_run",
             "workflow_run"
           ],
-          "title": { "en": "Subscribed events", "zh-CN": "监听事件（多选）" },
+          "title": {
+            "en": "Subscribed events",
+            "zh-CN": "监听事件（多选）"
+          },
           "description": {
             "en": "Select which GitHub webhook events trigger Bots. Changes sync live.",
             "zh-CN": "勾选要触发 Bot 的 GitHub 事件，修改后实时同步到中转服务。"
           },
           "options": [
-            { "value": "issues", "title": { "en": "Issues", "zh-CN": "Issue 动态（issues）" } },
-            { "value": "issue_comment", "title": { "en": "Issue / PR comments", "zh-CN": "Issue / PR 评论（issue_comment）" } },
-            { "value": "pull_request", "title": { "en": "Pull requests", "zh-CN": "Pull Request（pull_request）" } },
-            { "value": "pull_request_review", "title": { "en": "PR reviews", "zh-CN": "PR 审查（pull_request_review）" } },
-            { "value": "pull_request_review_comment", "title": { "en": "PR review comments", "zh-CN": "PR 行内评论（pull_request_review_comment）" } },
-            { "value": "check_run", "title": { "en": "Check runs (CI)", "zh-CN": "CI 检查（check_run）" } },
-            { "value": "workflow_run", "title": { "en": "Workflow runs (Actions)", "zh-CN": "Actions 运行（workflow_run）" } }
+            {
+              "value": "issues",
+              "title": {
+                "en": "Issues",
+                "zh-CN": "Issue 动态（issues）"
+              }
+            },
+            {
+              "value": "issue_comment",
+              "title": {
+                "en": "Issue / PR comments",
+                "zh-CN": "Issue / PR 评论（issue_comment）"
+              }
+            },
+            {
+              "value": "pull_request",
+              "title": {
+                "en": "Pull requests",
+                "zh-CN": "Pull Request（pull_request）"
+              }
+            },
+            {
+              "value": "pull_request_review",
+              "title": {
+                "en": "PR reviews",
+                "zh-CN": "PR 审查（pull_request_review）"
+              }
+            },
+            {
+              "value": "pull_request_review_comment",
+              "title": {
+                "en": "PR review comments",
+                "zh-CN": "PR 行内评论（pull_request_review_comment）"
+              }
+            },
+            {
+              "value": "check_run",
+              "title": {
+                "en": "Check runs (CI)",
+                "zh-CN": "CI 检查（check_run）"
+              }
+            },
+            {
+              "value": "workflow_run",
+              "title": {
+                "en": "Workflow runs (Actions)",
+                "zh-CN": "Actions 运行（workflow_run）"
+              }
+            }
           ]
         }
       ],
@@ -71,7 +129,10 @@
         {
           "id": "github",
           "shortLabel": "GH",
-          "title": { "en": "GitHub", "zh-CN": "GitHub" },
+          "title": {
+            "en": "GitHub",
+            "zh-CN": "GitHub"
+          },
           "description": {
             "en": "Per-Bot repo isolation with shared OAuth login and native roles.",
             "zh-CN": "共享一次 GitHub 登录，每个 Bot 独立选仓并保留角色与模型设置。"
@@ -82,12 +143,18 @@
             "group": true,
             "pairing": false,
             "scopes": true,
-            "replyModes": ["summary", "full"]
+            "replyModes": [
+              "summary",
+              "full"
+            ]
           },
           "roles": [
             {
               "id": "maintainer",
-              "title": { "en": "Maintainers", "zh-CN": "维护者" },
+              "title": {
+                "en": "Maintainers",
+                "zh-CN": "维护者"
+              },
               "description": {
                 "en": "Repository owner, organization members, and collaborators.",
                 "zh-CN": "仓库所有者、组织成员和受邀协作者。"
@@ -96,17 +163,26 @@
             },
             {
               "id": "other",
-              "title": { "en": "Everyone else", "zh-CN": "其他人" },
+              "title": {
+                "en": "Everyone else",
+                "zh-CN": "其他人"
+              },
               "description": {
                 "en": "Anyone can write in public repos, so they can ask at most.",
                 "zh-CN": "公开仓库中任何人均可发言，最多只能提问。"
               },
               "default": "ignore",
-              "choices": ["ignore", "ask"]
+              "choices": [
+                "ignore",
+                "ask"
+              ]
             }
           ],
           "connection": {
-            "noun": { "en": "GitHub", "zh-CN": "GitHub" },
+            "noun": {
+              "en": "GitHub",
+              "zh-CN": "GitHub"
+            },
             "help": {
               "en": "Sign in once from the sidebar 'GitHub' page (or search 'Open GitHub Relay Console'), then pick repositories across any authorized orgs per Bot there. Zero URL, Token, or manual repo typing needed.",
               "zh-CN": "请先在左侧栏「GitHub」页（或命令面板搜「打开 GitHub 中转控制台」）登录一次 GitHub，保存后即可在左侧栏为每个 Bot 跨组织勾选仓库。无需填写地址、Token 或仓库名。"
@@ -116,7 +192,10 @@
               {
                 "key": "note",
                 "type": "string",
-                "title": { "en": "Connection note (optional)", "zh-CN": "连接备注（可选）" },
+                "title": {
+                  "en": "Connection note (optional)",
+                  "zh-CN": "连接备注（可选）"
+                },
                 "description": {
                   "en": "Optional label (e.g. Frontend). Shown in the channel status row.",
                   "zh-CN": "可选标签（如「前端组」），会显示在渠道状态行。选仓请去左侧栏「GitHub」。"
@@ -130,7 +209,10 @@
         {
           "id": "status",
           "kind": "custom",
-          "title": { "en": "GitHub Relay Console", "zh-CN": "GitHub 中转控制台" },
+          "title": {
+            "en": "GitHub Relay Console",
+            "zh-CN": "GitHub 中转控制台"
+          },
           "description": {
             "en": "Sign in with GitHub, pick repos per Bot, and inspect live deliveries.",
             "zh-CN": "GitHub 一键登录、按 Bot 独立勾选仓库并查看实时投递。"
@@ -142,7 +224,10 @@
         {
           "id": "status-detail",
           "kind": "detail",
-          "title": { "en": "GitHub Relay Status", "zh-CN": "GitHub 中转状态" },
+          "title": {
+            "en": "GitHub Relay Status",
+            "zh-CN": "GitHub 中转状态"
+          },
           "description": {
             "en": "Fallback status view for clients without custom view support.",
             "zh-CN": "不支持自定义视图时的兜底状态页。"
@@ -153,7 +238,10 @@
       "actions": [
         {
           "id": "open-console",
-          "title": { "en": "Open GitHub Relay Console", "zh-CN": "打开 GitHub 中转控制台" },
+          "title": {
+            "en": "Open GitHub Relay Console",
+            "zh-CN": "打开 GitHub 中转控制台"
+          },
           "description": {
             "en": "Sign in with GitHub, select repositories per Bot, and view deliveries.",
             "zh-CN": "登录 GitHub、按 Bot 独立选仓并查看最近 Webhook 投递。"
@@ -165,7 +253,10 @@
         {
           "slot": "sidebar.page",
           "id": "github",
-          "title": { "en": "GitHub", "zh-CN": "GitHub" },
+          "title": {
+            "en": "GitHub",
+            "zh-CN": "GitHub"
+          },
           "description": {
             "en": "GitHub OAuth login, per-Bot repository selector, and delivery status.",
             "zh-CN": "GitHub 一键登录、按 Bot 独立选仓与实时投递状态。"
