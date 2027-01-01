@@ -1166,7 +1166,8 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
 
 kettu.on('action.run', async ({ action }) => {
   if (action === 'open-console') {
-    return { open: { view: 'status' } }
+    await kettu.call('ui.openView', 'status')
+    return undefined
   }
   return undefined
 })
