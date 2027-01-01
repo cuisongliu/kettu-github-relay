@@ -4,7 +4,7 @@
 
 - **Assign / unassign / label / unlabel & multi-directive comments (zero new permissions)**:
   - Added `addAppAssignees` / `removeAppAssignees` / `addAppLabels` / `removeAppLabels` (idempotent on label `404`) and repo-scoped `issue_ops` WebSocket handling on the relay; `protocol.mjs` now includes `assignee` on `assigned`/`unassigned` and `removedLabel` on `unlabeled`.
-  - Plugin parses `/assign`, `/unassign`, `/label` (quoted spaced labels and comma/space lists), and `/unlabel` across single or multiple lines while ignoring code blocks and URLs. Restricted to `owner`/`maintainer`, posts a concise receipt comment, and skips waking Bots on ops-only comments.
+  - Plugin parses configurable assign/unassign/label/unlabel slash commands (defaults to `/assign`, `/unassign`, `/label`, `/unlabel`; supports multiple comma-separated aliases including Unicode commands via `assignCommands` / `unassignCommands` / `labelCommands` / `unlabelCommands`, quoted spaced labels, and comma/space lists) across single or multiple lines while ignoring code blocks and URLs. Allowed roles come from **`issueOpsAllowedRoles`** (default `["owner", "maintainer"]`, live effect), posts a concise receipt comment, and skips waking Bots on ops-only comments.
   - One comment can now trigger multiple Bots and merge prompts from multiple matched rules on the same Bot.
 - **Eliminate duplicate Bot replies on issue/PR bursts (3-layer dedup, zero new permissions)**:
   - Added `issueActions` (default `opened` / `reopened` / `labeled`, dropping `status_changed` noise) and `prActions` (default `opened` / `reopened` / `ready_for_review` / `synchronize` / `closed`) multiselect settings, logging skipped events cleanly at `info` level.

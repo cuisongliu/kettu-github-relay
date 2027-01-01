@@ -60,6 +60,11 @@ const ISSUE_OPS_EVENTS = new Set([
 const ISSUE_OP_LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
 const MAX_ISSUE_OP_ITEMS = 10
 const MAX_PENDING_ISSUE_OPS = 100
+const DEFAULT_ISSUE_OPS_ALLOWED_ROLES = ['owner', 'maintainer']
+const DEFAULT_ASSIGN_COMMANDS = ['/assign']
+const DEFAULT_UNASSIGN_COMMANDS = ['/unassign']
+const DEFAULT_LABEL_COMMANDS = ['/label']
+const DEFAULT_UNLABEL_COMMANDS = ['/unlabel']
 const CI_FAILURE_STATES = new Set([
   'failure',
   'timed_out',
@@ -132,6 +137,11 @@ const runtime = {
   issueActions: [...DEFAULT_ISSUE_ACTIONS],
   prActions: [...DEFAULT_PR_ACTIONS],
   eventDedupSeconds: DEFAULT_EVENT_DEDUP_SECONDS,
+  issueOpsAllowedRoles: [...DEFAULT_ISSUE_OPS_ALLOWED_ROLES],
+  assignCommands: [...DEFAULT_ASSIGN_COMMANDS],
+  unassignCommands: [...DEFAULT_UNASSIGN_COMMANDS],
+  labelCommands: [...DEFAULT_LABEL_COMMANDS],
+  unlabelCommands: [...DEFAULT_UNLABEL_COMMANDS],
   requireTrigger: false,
   acceptedReaction: 'eyes',
   doneReaction: 'none',
@@ -307,10 +317,31 @@ async function readActionListSetting(key, fallback) {
   }
 }
 
+/** @param {string} key @param {string[]} fallback */
+async function readSlashCommandListSetting(key, fallback) {
+  try {
+    const raw = await kettu.call('settings.get', key)
+    if (raw === undefined || raw === null || String(raw).trim() === '') return [...fallback]
+    const items = Array.isArray(raw) ? raw.map((v) => String(v)) : splitList(String(raw))
+    const parsed = items
+      .map((cmd) => cmd.trim())
+      .filter((cmd) => cmd.length > 0 && !/\s/.test(cmd))
+      .map((cmd) => (cmd.startsWith('/') ? cmd : `/${cmd}`))
+    return parsed.length > 0 ? [...new Set(parsed.map((c) => c.toLowerCase()))] : [...fallback]
+  } catch {
+    return [...fallback]
+  }
+}
+
 async function readEventFilterSettings() {
   runtime.ciActions = await readActionListSetting('ciActions', DEFAULT_CI_ACTIONS)
   runtime.issueActions = await readActionListSetting('issueActions', DEFAULT_ISSUE_ACTIONS)
   runtime.prActions = await readActionListSetting('prActions', DEFAULT_PR_ACTIONS)
+  runtime.issueOpsAllowedRoles = await readActionListSetting('issueOpsAllowedRoles', DEFAULT_ISSUE_OPS_ALLOWED_ROLES)
+  runtime.assignCommands = await readSlashCommandListSetting('assignCommands', DEFAULT_ASSIGN_COMMANDS)
+  runtime.unassignCommands = await readSlashCommandListSetting('unassignCommands', DEFAULT_UNASSIGN_COMMANDS)
+  runtime.labelCommands = await readSlashCommandListSetting('labelCommands', DEFAULT_LABEL_COMMANDS)
+  runtime.unlabelCommands = await readSlashCommandListSetting('unlabelCommands', DEFAULT_UNLABEL_COMMANDS)
   try {
     runtime.ciFailuresOnly = (await kettu.call('settings.get', 'ciFailuresOnly')) === true
   } catch {
@@ -1224,10 +1255,15 @@ async function connectSocket(gen) {
   }
 }
 
+/** @param {string} text */
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 /**
- * Parses `/assign`, `/unassign`, `/label`, `/unlabel` slash directives from a comment or issue body.
- * Supports multiple commands on one line or across multiple lines, quoted labels with spaces,
- * comma/space-separated items, ignores code blocks and URLs, and returns remaining text for Bot routing.
+ * Parses configurable assign / unassign / label / unlabel slash commands from a comment or issue body.
+ * Defaults to `/assign`, `/unassign`, `/label`, `/unlabel` and honors custom aliases from Settings
+ * (including Unicode commands like `/指派`, `/标签`).
  * @param {string} rawText
  */
 function parseIssueOps(rawText) {
@@ -1235,6 +1271,17 @@ function parseIssueOps(rawText) {
   const removeAssignees = /** @type {string[]} */ ([])
   const addLabels = /** @type {string[]} */ ([])
   const removeLabels = /** @type {string[]} */ ([])
+
+  /** @type {Map<string, 'assign' | 'unassign' | 'label' | 'unlabel'>} */
+  const aliasMap = new Map()
+  for (const c of runtime.assignCommands) aliasMap.set(c.toLowerCase(), 'assign')
+  for (const c of runtime.unassignCommands) aliasMap.set(c.toLowerCase(), 'unassign')
+  for (const c of runtime.labelCommands) aliasMap.set(c.toLowerCase(), 'label')
+  for (const c of runtime.unlabelCommands) aliasMap.set(c.toLowerCase(), 'unlabel')
+  const allAliases = [...aliasMap.keys()].sort((a, b) => b.length - a.length)
+  if (allAliases.length === 0) {
+    return { hasOps: false, ops: { addAssignees, removeAssignees, addLabels, removeLabels }, remainingText: String(rawText ?? '').trim() }
+  }
 
   /** @param {string[]} list @param {string[]} opposite @param {string} value @param {boolean} isLogin */
   const pushOp = (list, opposite, value, isLogin) => {
@@ -1264,22 +1311,23 @@ function parseIssueOps(rawText) {
   const sanitized = stripCodeAndUrls(String(rawText ?? ''))
   const lines = sanitized.split(/\r?\n/)
   const remainingLines = /** @type {string[]} */ ([])
-  const cmdRe = /(?:^|(?<=\s))\/(assign|unassign|label|unlabel)(?=\s|$)([\s\S]*?)(?=\s\/[A-Za-z]|$)/gi
+  const escapedAliases = allAliases.map(escapeRegExp).join('|')
+  const cmdRe = new RegExp(`(?:^|(?<=\\s))(${escapedAliases})(?=\\s|$)([\\s\\S]*?)(?=\\s\\/[^\\s]|$)`, 'gi')
 
   for (const line of lines) {
     let lineRemainder = line
     const matches = [...line.matchAll(cmdRe)]
     if (matches.length > 0) {
       for (const m of matches) {
-        const cmd = m[1].toLowerCase()
+        const opType = aliasMap.get(m[1].toLowerCase())
         const args = tokenizeArgs(m[2] ?? '')
-        if (cmd === 'assign') {
+        if (opType === 'assign') {
           for (const a of args) pushOp(addAssignees, removeAssignees, a, true)
-        } else if (cmd === 'unassign') {
+        } else if (opType === 'unassign') {
           for (const a of args) pushOp(removeAssignees, addAssignees, a, true)
-        } else if (cmd === 'label') {
+        } else if (opType === 'label') {
           for (const l of args) pushOp(addLabels, removeLabels, l, false)
-        } else if (cmd === 'unlabel') {
+        } else if (opType === 'unlabel') {
           for (const l of args) pushOp(removeLabels, addLabels, l, false)
         }
       }
@@ -1854,7 +1902,7 @@ kettu.on('network.ws.message', async ({ id, data }) => {
   const parsedOps = canParseOps ? parseIssueOps(delivery.summary) : { hasOps: false, ops: null, remainingText: delivery.summary }
   let opsDispatched = false
   if (parsedOps.hasOps && parsedOps.ops) {
-    if (effectiveRole === 'owner' || effectiveRole === 'maintainer') {
+    if (runtime.issueOpsAllowedRoles.includes(effectiveRole)) {
       if (pendingIssueOps.size >= MAX_PENDING_ISSUE_OPS) {
         const oldest = pendingIssueOps.keys().next().value
         if (oldest !== undefined) pendingIssueOps.delete(oldest)
@@ -1881,7 +1929,7 @@ kettu.on('network.ws.message', async ({ id, data }) => {
         .catch(() => {})
     } else {
       console.info(
-        `Ignored issue_ops on ${target} from non-maintainer @${delivery.authorLogin} (role=${effectiveRole})`,
+        `Ignored issue_ops on ${target} from @${delivery.authorLogin} (role=${effectiveRole} not in [${runtime.issueOpsAllowedRoles.join(', ')}])`,
       )
     }
   }
@@ -1898,7 +1946,7 @@ kettu.on('network.ws.message', async ({ id, data }) => {
           type: 'ack',
           deliveryId: delivery.deliveryId,
           status: opsDispatched ? 'accepted' : 'rejected',
-          ...(!opsDispatched ? { reason: 'issue_ops requires owner or maintainer role' } : {}),
+          ...(!opsDispatched ? { reason: `issue_ops requires role in [${runtime.issueOpsAllowedRoles.join(', ')}]` } : {}),
         }),
       })
       .catch(() => {})
@@ -2413,11 +2461,16 @@ kettu.on('settings.changed', async ({ key }) => {
     key === 'ciFailuresOnly' ||
     key === 'issueActions' ||
     key === 'prActions' ||
-    key === 'eventDedupSeconds'
+    key === 'eventDedupSeconds' ||
+    key === 'issueOpsAllowedRoles' ||
+    key === 'assignCommands' ||
+    key === 'unassignCommands' ||
+    key === 'labelCommands' ||
+    key === 'unlabelCommands'
   ) {
     await readEventFilterSettings()
     console.info(
-      `Updated event filters: ci=[${runtime.ciActions.join(', ')}] failuresOnly=${runtime.ciFailuresOnly} issue=[${runtime.issueActions.join(', ')}] pr=[${runtime.prActions.join(', ')}] dedup=${runtime.eventDedupSeconds}s`,
+      `Updated event filters: ci=[${runtime.ciActions.join(', ')}] failuresOnly=${runtime.ciFailuresOnly} issue=[${runtime.issueActions.join(', ')}] pr=[${runtime.prActions.join(', ')}] dedup=${runtime.eventDedupSeconds}s opsRoles=[${runtime.issueOpsAllowedRoles.join(', ')}]`,
     )
     return
   }

@@ -47,6 +47,13 @@ test('manifest cleanly separates plugin install from console (Plan A)', () => {
   const dedupSetting = ext.settings.find((s) => s.key === 'eventDedupSeconds')
   assert.equal(dedupSetting.type, 'number')
   assert.equal(dedupSetting.default, 30)
+  const opsRolesSetting = ext.settings.find((s) => s.key === 'issueOpsAllowedRoles')
+  assert.equal(opsRolesSetting.type, 'multiselect')
+  assert.deepEqual(opsRolesSetting.default, ['owner', 'maintainer'])
+  assert.equal(ext.settings.find((s) => s.key === 'assignCommands').default, '/assign')
+  assert.equal(ext.settings.find((s) => s.key === 'unassignCommands').default, '/unassign')
+  assert.equal(ext.settings.find((s) => s.key === 'labelCommands').default, '/label')
+  assert.equal(ext.settings.find((s) => s.key === 'unlabelCommands').default, '/unlabel')
   assert.equal(ext.settings.some((s) => s.key === 'requireTrigger'), false, 'requireTrigger moved out of plugin Settings into sidebar console')
   assert.doesNotMatch(connFields[0].description['zh-CN'], /\{\{handle\}\}/, 'modal description must not leak literal {{handle}}')
 })
@@ -1455,6 +1462,34 @@ test('multi-directive comment executes assign/unassign/label/unlabel for maintai
     }),
   })
   assert.equal(sentFrames.some((f) => f.type === 'issue_ops'), false, 'non-maintainer must never execute write ops')
+
+  // 4) Custom aliases & configurable issueOpsAllowedRoles take effect live
+  plugin.setSetting('assignCommands', '/assign, /fp, /指派')
+  plugin.setSetting('labelCommands', '/label, /标签')
+  plugin.setSetting('unlabelCommands', '/unlabel, /去标签')
+  plugin.setSetting('issueOpsAllowedRoles', ['owner', 'maintainer', 'other'])
+  await plugin.emit('settings.changed', { key: 'assignCommands' })
+  await plugin.emit('settings.changed', { key: 'labelCommands' })
+  await plugin.emit('settings.changed', { key: 'unlabelCommands' })
+  await plugin.emit('settings.changed', { key: 'issueOpsAllowedRoles' })
+
+  sentFrames.length = 0
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({
+      ...base,
+      deliveryId: 'op-custom',
+      authorId: '99999',
+      authorLogin: 'contributor',
+      authorRole: 'other',
+      summary: '/指派 @dave /标签 p2 /去标签 stale /bug look',
+    }),
+  })
+  const customOps = sentFrames.find((f) => f.type === 'issue_ops' && f.deliveryId === 'op-custom')
+  assert.ok(customOps, 'custom aliases and configured role should execute live')
+  assert.deepEqual(customOps.ops.addAssignees, ['dave'])
+  assert.deepEqual(customOps.ops.addLabels, ['p2'])
+  assert.deepEqual(customOps.ops.removeLabels, ['stale'])
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })

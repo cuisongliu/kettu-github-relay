@@ -17,9 +17,9 @@ Clean passive install, one-click GitHub OAuth sign-in, **per-Bot & per-command c
    - **Only trigger on CI failures**: when enabled, only failed, timed-out, cancelled, or action-required completed runs trigger Bots; success and skipped results are silently skipped.
    - **Issue / PR event actions (multiselect)**: `issues` defaults to `opened` / `reopened` / `labeled` (ignoring noisy `status_changed` events); `pull_request` skips `labeled` / `edited` by default. With label filters enabled, `labeled` fires only when a matching label is newly added.
    - **Duplicate event debounce window (seconds, default `30`)**: coalesces burst metadata events on the same issue or PR (e.g. creating an issue with multiple labels, or commenting and closing), persisted in `storage` across reloads. Set `0` to disable; **new human comments are never suppressed**.
-6. **Multi-directive slash commands in a single comment (`owner` / `maintainer` only)**:
-   - Mix **`/assign @user`**, **`/unassign @user`**, **`/label bug,p1`** (quote spaced labels like `"needs triage"`), and **`/unlabel old`** on one line or multiple lines; posts a concise receipt comment after applying;
-   - Combine freely with multiple Bot dispatch commands (e.g. `/label bug /assign @alice /bug debug /xa review`); multiple matched rules on the same Bot merge all prompts, and ops-only comments do not wake Bots.
+6. **Multi-directive slash commands in a single comment (configurable aliases & roles in Settings)**:
+   - Defaults to **`/assign @user`**, **`/unassign @user`**, **`/label bug,p1`** (quote spaced labels like `"needs triage"`), and **`/unlabel old`**, and supports custom comma-separated aliases (e.g. `/fp, /owner`, `/tag`) plus configurable **allowed roles** (default `owner` / `maintainer`, live effect);
+   - Combine freely with multiple Bot dispatch commands (e.g. `/label bug /assign @alice /bug debug /xa review`); multiple matched rules on the same Bot merge all prompts, posts a concise receipt comment, and ops-only comments do not wake Bots.
 
 ## Data flow disclosure
 

@@ -4,7 +4,7 @@
 
 - **评论支持指派 / 取消指派 / 加标签 / 去标签 + 单评论多指令共存（零新增权限）**：
   - 服务端新增 `addAppAssignees` / `removeAppAssignees` / `addAppLabels` / `removeAppLabels`（去标签 `404` 幂等成功）与 `issue_ops` WebSocket 消息（严格校验仓库权限）；`protocol.mjs` 在 `assigned` / `unassigned` 透传 `assignee`，在 `unlabeled` 透传 `removedLabel`。
-  - 插件支持单行/多行混写 `/assign`、`/unassign`、`/label`（支持引号标签与逗号/空格分隔）、`/unlabel`，忽略代码块与 URL，**仅允许 `owner` / `maintainer` 执行**，完成后自动发送简短回执（纯写操作不误唤醒 Bot）。
+  - 插件支持单行/多行混写自定义指派/去指派/加标签/去标签指令（默认 `/assign`、`/unassign`、`/label`、`/unlabel`，可在插件设置配置 `assignCommands` / `unassignCommands` / `labelCommands` / `unlabelCommands` 多别名，含中文指令；支持引号标签与逗号/空格分隔），忽略代码块与 URL，允许执行的角色读配置 **`issueOpsAllowedRoles`**（默认 `["owner", "maintainer"]`，实时生效），完成后自动发送简短回执（纯写操作不误唤醒 Bot）。
   - 单条评论支持同时命中多个 Bot 与同一 Bot 的多条规则（合并全部命中指令的提示词一起透传）。
 - **根治提单/关单重复回复（三层防重，零新增权限）**：
   - 新增 `issueActions`（默认 `opened` / `reopened` / `labeled`，过滤 `status_changed` 等噪音）与 `prActions`（默认 `opened` / `reopened` / `ready_for_review` / `synchronize` / `closed`）插件多选设置，拦截均输出清晰 `info: Skipped ...` 日志。
