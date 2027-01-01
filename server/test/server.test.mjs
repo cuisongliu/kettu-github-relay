@@ -87,6 +87,36 @@ test('compactWebhookEvent trims oversized unicode payload <= 16 KB and maps role
   assert.equal(extractMentionHandle('!fix typo'), 'fix')
   assert.equal(extractMentionHandle('/bugfix later'), 'bugfix')
   assert.equal(botMatchesDelivery({ repos: ['cuisongliu/kettu-github-relay'], events: ['issue_comment'] }, env), true)
+
+  const labeledEnv = compactWebhookEvent({
+    deliveryId: 'd-labeled',
+    event: 'issues',
+    payload: {
+      action: 'labeled',
+      installation: { id: 12 },
+      repository: { full_name: 'sealos-apps/manta' },
+      issue: { number: 125, title: 'Bug', state: 'open', labels: [{ name: 'bug' }, { name: 'ui' }] },
+      label: { name: 'ui' },
+      sender: { id: 1, login: 'cuisongliu', type: 'User' },
+    },
+    ownerGithubIds: new Set(['1']),
+  })
+  assert.equal(labeledEnv.addedLabel, 'ui')
+  assert.deepEqual(labeledEnv.labels, ['bug', 'ui'])
+
+  const openedEnv = compactWebhookEvent({
+    deliveryId: 'd-opened',
+    event: 'issues',
+    payload: {
+      action: 'opened',
+      installation: { id: 12 },
+      repository: { full_name: 'sealos-apps/manta' },
+      issue: { number: 125, title: 'Bug', state: 'open', labels: [{ name: 'bug' }] },
+      sender: { id: 1, login: 'cuisongliu', type: 'User' },
+    },
+    ownerGithubIds: new Set(['1']),
+  })
+  assert.equal(openedEnv.addedLabel, undefined)
 })
 
 test('manifest HTML escapes values, supports org creation and public default, and highlights Sealos env vars', () => {

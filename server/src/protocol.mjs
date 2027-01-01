@@ -215,6 +215,14 @@ export function compactWebhookEvent(params) {
   const fromBot = isBotUser(authorObj, appSlug)
   const authorRole = mapAuthorRole(authorAssoc, ownerGithubIds, authorId)
 
+  const addedLabel =
+    (event === 'issues' || event === 'pull_request') &&
+    action === 'labeled' &&
+    typeof payload?.label?.name === 'string' &&
+    payload.label.name.trim()
+      ? clipText(payload.label.name.trim(), 60)
+      : null
+
   const envelope = {
     type: 'delivery',
     deliveryId,
@@ -226,6 +234,7 @@ export function compactWebhookEvent(params) {
     title: clipText(title, 200),
     state: clipText(state, 40),
     labels: labels.slice(0, 20),
+    ...(addedLabel ? { addedLabel } : {}),
     commentId,
     authorId,
     authorLogin,

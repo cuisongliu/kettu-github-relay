@@ -12,9 +12,11 @@ Clean passive install, one-click GitHub OAuth sign-in, **per-Bot & per-command c
    - **Multiple commands & prompts**: configure commands like `/bug`, `/xa`, `/fix`, each with an optional prompt and optional per-command repo scope.
    - **Label filter**: match multiple GitHub labels with **Any (OR)** or **All (AND)** logic.
    - **Accept / Done reactions**: reacts `👀` on accept and replaces it with `👍` / `🚀` on completion so only one reaction remains; ack-only stubs (`收到`, `OK`) turn into the emoji reaction automatically.
-5. **Filter CI events (plugin Settings, takes effect live)**:
+5. **Filter CI / Issue / PR events & deduplicate bursts (plugin Settings, live)**:
    - **CI event actions (multiselect)**: applies to `check_run` and `workflow_run` and defaults to **`completed`** only to avoid progress noise.
    - **Only trigger on CI failures**: when enabled, only failed, timed-out, cancelled, or action-required completed runs trigger Bots; success and skipped results are silently skipped.
+   - **Issue / PR event actions (multiselect)**: `issues` defaults to `opened` / `reopened` / `labeled` (ignoring noisy `status_changed` events); `pull_request` skips `labeled` / `edited` by default. With label filters enabled, `labeled` fires only when a matching label is newly added.
+   - **Duplicate event debounce window (seconds, default `30`)**: coalesces burst metadata events on the same issue or PR (e.g. creating an issue with multiple labels, or commenting and closing), persisted in `storage` across reloads. Set `0` to disable; **new human comments are never suppressed**.
 
 ## Data flow disclosure
 

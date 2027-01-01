@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Eliminate duplicate Bot replies on issue/PR bursts (3-layer dedup, zero new permissions)**:
+  - Added `issueActions` (default `opened` / `reopened` / `labeled`, dropping `status_changed` noise) and `prActions` (default `opened` / `reopened` / `ready_for_review` / `synchronize` / `closed`) multiselect settings, logging skipped events cleanly at `info` level.
+  - Added configurable **`eventDedupSeconds`** (default `30s`, range `0–300`, live effect) backed by persisted `event_dedup_state` (capped at 200 entries across reloads); burst metadata events on the same issue/PR fire only once while new human comments (`issue_comment`) are never suppressed.
+  - Relay `protocol.mjs` now includes `addedLabel` on `labeled` events so label filters trigger only when a matching label is newly added.
+
 ## 0.8.12 - 2027-01-01
 
 - **Security URL validation hardening (review fix)**: Strictly restricts `data.authorizeUrl` in `beginOAuthLogin()` to `https://github.com/login/oauth/authorize` (pure-JS validator rejecting `http:`, userinfo, custom ports, backslashes, `..`, and forged suffixes — safe without the `URL` global in Kettu's sandbox); tightens `openUrl` to `https://github.com/` or the relay HTTPS origin only.

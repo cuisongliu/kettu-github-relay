@@ -24,6 +24,7 @@ const STORAGE_BOT_LABEL_FILTERS_KEY = 'bot_label_filters'
 const STORAGE_BOT_REQ_TRIGGER_KEY = 'bot_require_trigger'
 const STORAGE_KNOWN_CONNECTIONS_KEY = 'known_connections'
 const STORAGE_DELIVERY_META_KEY = 'delivery_meta'
+const STORAGE_EVENT_DEDUP_KEY = 'event_dedup_state'
 const STORAGE_GLOBAL_REQ_TRIGGER_KEY = 'default_require_trigger'
 const STORAGE_ACCEPTED_REACTION_KEY = 'accepted_reaction'
 const STORAGE_DONE_REACTION_KEY = 'done_reaction'
@@ -43,6 +44,12 @@ const DEFAULT_EVENTS = [
 ]
 const CI_EVENTS = new Set(['check_run', 'workflow_run'])
 const DEFAULT_CI_ACTIONS = ['completed']
+const DEFAULT_ISSUE_ACTIONS = ['opened', 'reopened', 'labeled']
+const DEFAULT_PR_ACTIONS = ['opened', 'reopened', 'ready_for_review', 'synchronize', 'closed']
+const DEFAULT_EVENT_DEDUP_SECONDS = 30
+const MAX_EVENT_DEDUP_SECONDS = 300
+const MAX_EVENT_DEDUP_ENTRIES = 200
+const DEDUP_EVENTS = new Set(['issues', 'pull_request'])
 const CI_FAILURE_STATES = new Set([
   'failure',
   'timed_out',
@@ -93,6 +100,7 @@ const MAX_PERSISTED_DELIVERY_META = 200
  *   title: string
  *   state: string
  *   labels: string[]
+ *   addedLabel?: string | null
  *   commentId: number | null
  *   authorId: string
  *   authorLogin: string
@@ -109,6 +117,9 @@ const runtime = {
   events: [...DEFAULT_EVENTS],
   ciActions: [...DEFAULT_CI_ACTIONS],
   ciFailuresOnly: false,
+  issueActions: [...DEFAULT_ISSUE_ACTIONS],
+  prActions: [...DEFAULT_PR_ACTIONS],
+  eventDedupSeconds: DEFAULT_EVENT_DEDUP_SECONDS,
   requireTrigger: false,
   acceptedReaction: 'eyes',
   doneReaction: 'none',
@@ -147,6 +158,9 @@ let restoreDone = false
 /** @type {Map<string, { installationId: number | null; repo: string; number: number; commentId: number | null }>} */
 const deliveryMeta = new Map()
 let deliveryMetaLoaded = false
+/** @type {Map<string, number>} Persisted `<connectionId>:<repo>#<number> -> timestampMs` for burst dedup. */
+const eventDedupState = new Map()
+let eventDedupLoaded = false
 
 /** @param {unknown} err */
 function errorMessage(err) {
@@ -265,36 +279,64 @@ async function readEventsSetting() {
   }
 }
 
-async function readCiFilterSettings() {
+/** @param {string} key @param {string[]} fallback */
+async function readActionListSetting(key, fallback) {
   try {
-    const rawActions = await kettu.call('settings.get', 'ciActions')
-    const items = Array.isArray(rawActions) ? rawActions.map((v) => String(v)) : splitList(String(rawActions ?? ''))
+    const raw = await kettu.call('settings.get', key)
+    const items = Array.isArray(raw) ? raw.map((v) => String(v)) : splitList(String(raw ?? ''))
     const parsed = items
       .map((a) => a.trim().toLowerCase())
       .filter((a) => /^[a-z0-9_]+$/.test(a))
-    runtime.ciActions = parsed.length > 0 ? [...new Set(parsed)] : [...DEFAULT_CI_ACTIONS]
+    return parsed.length > 0 ? [...new Set(parsed)] : [...fallback]
   } catch {
-    runtime.ciActions = [...DEFAULT_CI_ACTIONS]
+    return [...fallback]
   }
+}
+
+async function readEventFilterSettings() {
+  runtime.ciActions = await readActionListSetting('ciActions', DEFAULT_CI_ACTIONS)
+  runtime.issueActions = await readActionListSetting('issueActions', DEFAULT_ISSUE_ACTIONS)
+  runtime.prActions = await readActionListSetting('prActions', DEFAULT_PR_ACTIONS)
   try {
     runtime.ciFailuresOnly = (await kettu.call('settings.get', 'ciFailuresOnly')) === true
   } catch {
     runtime.ciFailuresOnly = false
+  }
+  try {
+    const rawSec = await kettu.call('settings.get', 'eventDedupSeconds')
+    if (rawSec === undefined || rawSec === null || rawSec === '') {
+      runtime.eventDedupSeconds = DEFAULT_EVENT_DEDUP_SECONDS
+    } else {
+      const n = Number(rawSec)
+      runtime.eventDedupSeconds = Number.isFinite(n)
+        ? Math.max(0, Math.min(MAX_EVENT_DEDUP_SECONDS, Math.round(n)))
+        : DEFAULT_EVENT_DEDUP_SECONDS
+    }
+  } catch {
+    runtime.eventDedupSeconds = DEFAULT_EVENT_DEDUP_SECONDS
   }
 }
 
 /** @param {DeliveryEnvelope} delivery @returns {string | null} */
 function getCiSkipReason(delivery) {
   const ev = String(delivery.event ?? '').toLowerCase()
-  if (!CI_EVENTS.has(ev)) return null
   const action = String(delivery.action ?? '').toLowerCase()
-  if (runtime.ciActions.length > 0 && !runtime.ciActions.includes(action)) {
-    return `CI action "${action}" not in ciActions [${runtime.ciActions.join(', ')}]`
+  if (CI_EVENTS.has(ev)) {
+    if (runtime.ciActions.length > 0 && !runtime.ciActions.includes(action)) {
+      return `CI action "${action}" not in ciActions [${runtime.ciActions.join(', ')}]`
+    }
+    if (runtime.ciFailuresOnly) {
+      if (action !== 'completed') return `CI action "${action}" skipped by ciFailuresOnly`
+      const state = String(delivery.state ?? '').toLowerCase()
+      if (!CI_FAILURE_STATES.has(state)) return `CI state "${state}" skipped by ciFailuresOnly`
+    }
+    return null
   }
-  if (runtime.ciFailuresOnly) {
-    if (action !== 'completed') return `CI action "${action}" skipped by ciFailuresOnly`
-    const state = String(delivery.state ?? '').toLowerCase()
-    if (!CI_FAILURE_STATES.has(state)) return `CI state "${state}" skipped by ciFailuresOnly`
+  if (ev === 'issues' && runtime.issueActions.length > 0 && !runtime.issueActions.includes(action)) {
+    return `issue action "${action}" not in issueActions [${runtime.issueActions.join(', ')}]`
+  }
+  if (ev === 'pull_request' && runtime.prActions.length > 0 && !runtime.prActions.includes(action)) {
+    return `PR action "${action}" not in prActions [${runtime.prActions.join(', ')}]`
   }
   return null
 }
@@ -302,6 +344,59 @@ function getCiSkipReason(delivery) {
 /** @param {DeliveryEnvelope} delivery */
 function matchesCiFilter(delivery) {
   return getCiSkipReason(delivery) === null
+}
+
+function pruneEventDedupState(now = Date.now()) {
+  const maxAgeMs = Math.max(runtime.eventDedupSeconds, MAX_EVENT_DEDUP_SECONDS) * 1000
+  for (const [key, ts] of eventDedupState.entries()) {
+    if (!Number.isFinite(ts) || now - ts > maxAgeMs) {
+      eventDedupState.delete(key)
+    }
+  }
+  while (eventDedupState.size > MAX_EVENT_DEDUP_ENTRIES) {
+    const oldest = eventDedupState.keys().next().value
+    if (oldest === undefined) break
+    eventDedupState.delete(oldest)
+  }
+}
+
+async function ensureEventDedupLoaded() {
+  if (eventDedupLoaded) return
+  eventDedupLoaded = true
+  try {
+    const raw = await kettu.call('storage.get', STORAGE_EVENT_DEDUP_KEY)
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return
+    for (const [k, v] of Object.entries(raw)) {
+      const ts = Number(v)
+      if (k && Number.isFinite(ts) && ts > 0) {
+        eventDedupState.set(k, ts)
+      }
+    }
+    pruneEventDedupState()
+  } catch {
+    // Ignore storage read failure.
+  }
+}
+
+async function persistEventDedupState() {
+  pruneEventDedupState()
+  /** @type {Record<string, number>} */
+  const out = {}
+  for (const [k, v] of eventDedupState.entries()) out[k] = v
+  await kettu.call('storage.set', STORAGE_EVENT_DEDUP_KEY, out).catch(() => {})
+}
+
+/** @param {string} connectionId @param {string} threadKey */
+function makeDedupKey(connectionId, threadKey) {
+  return `${connectionId}:${String(threadKey).toLowerCase()}`
+}
+
+/** @param {string} connectionId @param {string} threadKey @param {number} [now] */
+function isEventDeduped(connectionId, threadKey, now = Date.now()) {
+  if (runtime.eventDedupSeconds <= 0) return false
+  const ts = eventDedupState.get(makeDedupKey(connectionId, threadKey))
+  if (!ts) return false
+  return now - ts < runtime.eventDedupSeconds * 1000
 }
 
 /**
@@ -394,8 +489,9 @@ async function ensureRestored() {
       }
 
       runtime.events = await readEventsSetting()
-      await readCiFilterSettings()
+      await readEventFilterSettings()
       await ensureDeliveryMetaLoaded()
+      await ensureEventDedupLoaded()
       runtime.requireTrigger = await readRequireTriggerSetting()
       await readReactionSettings()
       runtime.botRepos = await readBotReposMap()
@@ -720,9 +816,23 @@ async function saveBotLabelFilter(connectionId, filter) {
   await kettu.call('storage.set', STORAGE_BOT_LABEL_FILTERS_KEY, next)
 }
 
-/** @param {string[] | undefined} deliveryLabels @param {BotLabelFilter | undefined} filter */
-function matchesLabelFilter(deliveryLabels, filter) {
+/**
+ * @param {string[] | undefined} deliveryLabels
+ * @param {BotLabelFilter | undefined} filter
+ * @param {string | null | undefined} [addedLabel]
+ * @param {string} [event]
+ * @param {string} [action]
+ */
+function matchesLabelFilter(deliveryLabels, filter, addedLabel, event, action) {
   if (!filter || !Array.isArray(filter.labels) || filter.labels.length === 0) return true
+  const ev = String(event ?? '').toLowerCase()
+  const act = String(action ?? '').toLowerCase()
+  const wantAdded = typeof addedLabel === 'string' ? addedLabel.trim().toLowerCase() : ''
+  if ((ev === 'issues' || ev === 'pull_request') && act === 'labeled' && wantAdded) {
+    const addedMatches = filter.labels.some((want) => want.toLowerCase() === wantAdded)
+    if (!addedMatches) return false
+    if (filter.mode !== 'and') return true
+  }
   const have = new Set((Array.isArray(deliveryLabels) ? deliveryLabels : []).map((l) => String(l).trim().toLowerCase()))
   if (filter.mode === 'and') {
     return filter.labels.every((want) => have.has(want.toLowerCase()))
@@ -1115,7 +1225,13 @@ function matchEntriesWithRule(delivery) {
     const scope = resolveEffectiveScope(entry.ref.id)
     const repoOk = scope.mode === 'all' || scope.repos.some((r) => r.toLowerCase() === wantRepo)
     if (!repoOk) return false
-    return matchesLabelFilter(delivery.labels, runtime.botLabelFilters[entry.ref.id])
+    return matchesLabelFilter(
+      delivery.labels,
+      runtime.botLabelFilters[entry.ref.id],
+      delivery.addedLabel,
+      delivery.event,
+      delivery.action,
+    )
   })
   if (all.length === 0) return []
   /** @type {Array<{ entry: BotEntry; rule: BotCommandRule | null }>} */
@@ -1579,7 +1695,14 @@ kettu.on('network.ws.message', async ({ id, data }) => {
       : delivery.authorRole
   const effectiveDelivery = effectiveRole === delivery.authorRole ? delivery : { ...delivery, authorRole: effectiveRole }
   const threadKey = delivery.number > 0 ? `${delivery.repo}#${delivery.number}` : delivery.repo
+  const evLower = String(delivery.event ?? '').toLowerCase()
+  const shouldApplyDedup = DEDUP_EVENTS.has(evLower) && delivery.number > 0
+  const shouldRecordDedup = (DEDUP_EVENTS.has(evLower) || evLower === 'issue_comment') && delivery.number > 0
+  if (shouldRecordDedup) {
+    await ensureEventDedupLoaded()
+  }
   let anyAccepted = false
+  let dedupedCount = 0
   let lastReason = ''
 
   for (const { entry, rule } of matched) {
@@ -1587,6 +1710,20 @@ kettu.on('network.ws.message', async ({ id, data }) => {
       lastReason = 'Dropped on older Kettu host without role filtering'
       console.warn(`Dropped ${delivery.deliveryId} for @${entry.ref.botHandle}: knowsRoles=false role=${effectiveRole} fromBot=${delivery.fromBot}`)
       continue
+    }
+    const dedupKey = makeDedupKey(entry.ref.id, threadKey)
+    const nowMs = Date.now()
+    if (shouldApplyDedup && isEventDeduped(entry.ref.id, threadKey, nowMs)) {
+      dedupedCount++
+      lastReason = `deduped within ${runtime.eventDedupSeconds}s window`
+      console.info(`Skipped ${delivery.event}.${delivery.action} ${threadKey} -> @${entry.ref.botHandle} (${lastReason})`)
+      continue
+    }
+    const prevDedupTs = eventDedupState.get(dedupKey)
+    if (shouldRecordDedup && !delivery.fromBot && runtime.eventDedupSeconds > 0) {
+      eventDedupState.delete(dedupKey)
+      eventDedupState.set(dedupKey, nowMs)
+      void persistEventDedupState()
     }
     try {
       const result = await kettu.call('bots.inbound', {
@@ -1618,13 +1755,26 @@ kettu.on('network.ws.message', async ({ id, data }) => {
       )
       if (result.accepted || pendingOwnerApproval) {
         anyAccepted = true
-      } else if (result.reason) {
-        lastReason = result.reason
+      } else {
+        if (shouldRecordDedup && !delivery.fromBot && runtime.eventDedupSeconds > 0) {
+          if (prevDedupTs !== undefined) eventDedupState.set(dedupKey, prevDedupTs)
+          else eventDedupState.delete(dedupKey)
+          void persistEventDedupState()
+        }
+        if (result.reason) lastReason = result.reason
       }
     } catch (err) {
+      if (shouldRecordDedup && !delivery.fromBot && runtime.eventDedupSeconds > 0) {
+        if (prevDedupTs !== undefined) eventDedupState.set(dedupKey, prevDedupTs)
+        else eventDedupState.delete(dedupKey)
+        void persistEventDedupState()
+      }
       lastReason = errorMessage(err)
       console.warn(`bots.inbound failed for @${entry.ref.botHandle}: ${lastReason}`)
     }
+  }
+  if (!anyAccepted && dedupedCount > 0 && !lastReason) {
+    lastReason = `deduped within ${runtime.eventDedupSeconds}s window`
   }
 
   await kettu
@@ -1728,7 +1878,9 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
   }
 
   runtime.events = await readEventsSetting()
-  await readCiFilterSettings()
+  await readEventFilterSettings()
+  await ensureDeliveryMetaLoaded()
+  await ensureEventDedupLoaded()
   runtime.requireTrigger = await readRequireTriggerSetting()
   await readReactionSettings()
   runtime.botRepos = await readBotReposMap()
@@ -2015,9 +2167,17 @@ kettu.on('action.run', async ({ action }) => {
 })
 
 kettu.on('settings.changed', async ({ key }) => {
-  if (key === 'ciActions' || key === 'ciFailuresOnly') {
-    await readCiFilterSettings()
-    console.info(`Updated CI filter: actions=[${runtime.ciActions.join(', ')}] failuresOnly=${runtime.ciFailuresOnly}`)
+  if (
+    key === 'ciActions' ||
+    key === 'ciFailuresOnly' ||
+    key === 'issueActions' ||
+    key === 'prActions' ||
+    key === 'eventDedupSeconds'
+  ) {
+    await readEventFilterSettings()
+    console.info(
+      `Updated event filters: ci=[${runtime.ciActions.join(', ')}] failuresOnly=${runtime.ciFailuresOnly} issue=[${runtime.issueActions.join(', ')}] pr=[${runtime.prActions.join(', ')}] dedup=${runtime.eventDedupSeconds}s`,
+    )
     return
   }
   if (key !== 'events') return
