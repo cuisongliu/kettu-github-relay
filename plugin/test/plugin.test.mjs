@@ -80,7 +80,7 @@ test('per-Bot connection mode reuses shared OAuth login without URL/Token fields
   assert.equal(r1.ok, true)
   assert.equal(r2.ok, true)
   assert.notEqual(r1.identity.id, r2.identity.id)
-  assert.match(r1.identity.label, /^3( 仓| repos)$/)
+  assert.equal(r1.identity.label, '@cuisongliu')
 })
 
 test('different Bots select cross-org repositories independently over one shared WS', async () => {
@@ -202,8 +202,10 @@ test('different Bots select cross-org repositories independently over one shared
   // Verify compact channelStatus labels prevent host row overlap
   const latestPluginStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-plugin' && s.state === 'connected')
   const latestBugStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-bug' && s.state === 'connected')
-  assert.match(latestPluginStatus.identity.label, /^2( 仓| repos)$/)
-  assert.match(latestBugStatus.identity.label, /^(已暂停|paused)$/)
+  assert.equal(latestPluginStatus.identity.label, '@cuisongliu')
+  assert.match(latestPluginStatus.detail, /^2( 仓| repos)$/)
+  assert.match(latestBugStatus.identity.label, /^@cuisongliu · (已暂停|paused)$/)
+  assert.match(latestBugStatus.detail, /^(已暂停|paused)$/)
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
@@ -281,8 +283,10 @@ test('custom per-Bot trigger command routes accurately and respects requireTrigg
   // Verify compact channelStatus labels remain short
   const latestPluginStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-plugin' && s.state === 'connected')
   const latestBugStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-bug' && s.state === 'connected')
-  assert.match(latestPluginStatus.identity.label, /^1( 仓| repos)$/)
-  assert.match(latestBugStatus.identity.label, /^1( 仓| repos)$/)
+  assert.equal(latestPluginStatus.identity.label, '@cuisongliu')
+  assert.match(latestPluginStatus.detail, /^1( 仓| repos)$/)
+  assert.equal(latestBugStatus.identity.label, '@cuisongliu')
+  assert.match(latestBugStatus.detail, /^1( 仓| repos)$/)
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
@@ -355,7 +359,8 @@ test('sidebar saveBotTrigger overrides modal command and supports mixed per-Bot 
   assert.equal(bugBot.requireTrigger, true)
 
   const latestPluginStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-plugin' && s.state === 'connected')
-  assert.match(latestPluginStatus.identity.label, /^1( 仓| repos)$/)
+  assert.equal(latestPluginStatus.identity.label, '@cuisongliu')
+  assert.match(latestPluginStatus.detail, /^1( 仓| repos)$/)
 
   const base = {
     type: 'delivery',

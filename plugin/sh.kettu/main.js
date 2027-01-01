@@ -784,8 +784,8 @@ function formatCompactScope(scope, isZh) {
 
 /**
  * Builds a unique per-connection identity so Kettu allows connecting multiple Bots
- * using the same signed-in GitHub account, while keeping `label` short enough for
- * Kettu's channel picker row (e.g. `已连「43」`).
+ * using the same signed-in GitHub account. Uses `@<login>` for `label` so Kettu's
+ * `已连上 「…」` header reads naturally (and appends paused status when 0 repos are selected).
  * @param {StoredAuth} auth
  * @param {string} connectionId
  * @param {string} _trigger
@@ -794,9 +794,11 @@ function formatCompactScope(scope, isZh) {
  */
 function buildIdentity(auth, connectionId, _trigger, _note, isZh = false) {
   const scope = resolveEffectiveScope(connectionId)
+  const handle = `@${auth.login}`
+  const isPaused = scope.mode === 'list' && scope.repos.length === 0
   return {
     id: `relay:${auth.githubId || auth.login}:${connectionId}`,
-    label: formatCompactScope(scope, isZh),
+    label: isPaused ? `${handle} · ${isZh ? '已暂停' : 'paused'}` : handle,
   }
 }
 
