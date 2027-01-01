@@ -50,6 +50,16 @@ const DEFAULT_EVENT_DEDUP_SECONDS = 30
 const MAX_EVENT_DEDUP_SECONDS = 300
 const MAX_EVENT_DEDUP_ENTRIES = 200
 const DEDUP_EVENTS = new Set(['issues', 'pull_request'])
+const ISSUE_OPS_EVENTS = new Set([
+  'issues:opened',
+  'issue_comment:created',
+  'pull_request:opened',
+  'pull_request_review:submitted',
+  'pull_request_review_comment:created',
+])
+const ISSUE_OP_LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
+const MAX_ISSUE_OP_ITEMS = 10
+const MAX_PENDING_ISSUE_OPS = 100
 const CI_FAILURE_STATES = new Set([
   'failure',
   'timed_out',
@@ -101,6 +111,8 @@ const MAX_PERSISTED_DELIVERY_META = 200
  *   state: string
  *   labels: string[]
  *   addedLabel?: string | null
+ *   removedLabel?: string | null
+ *   assignee?: string | null
  *   commentId: number | null
  *   authorId: string
  *   authorLogin: string
@@ -161,6 +173,8 @@ let deliveryMetaLoaded = false
 /** @type {Map<string, number>} Persisted `<connectionId>:<repo>#<number> -> timestampMs` for burst dedup. */
 const eventDedupState = new Map()
 let eventDedupLoaded = false
+/** @type {Map<string, { repo: string; number: number; installationId: number; isZh: boolean }>} */
+const pendingIssueOps = new Map()
 
 /** @param {unknown} err */
 function errorMessage(err) {
@@ -1211,8 +1225,112 @@ async function connectSocket(gen) {
 }
 
 /**
+ * Parses `/assign`, `/unassign`, `/label`, `/unlabel` slash directives from a comment or issue body.
+ * Supports multiple commands on one line or across multiple lines, quoted labels with spaces,
+ * comma/space-separated items, ignores code blocks and URLs, and returns remaining text for Bot routing.
+ * @param {string} rawText
+ */
+function parseIssueOps(rawText) {
+  const addAssignees = /** @type {string[]} */ ([])
+  const removeAssignees = /** @type {string[]} */ ([])
+  const addLabels = /** @type {string[]} */ ([])
+  const removeLabels = /** @type {string[]} */ ([])
+
+  /** @param {string[]} list @param {string[]} opposite @param {string} value @param {boolean} isLogin */
+  const pushOp = (list, opposite, value, isLogin) => {
+    const cleaned = isLogin ? value.trim().replace(/^@+/, '') : value.replace(/[\r\n\t]+/g, ' ').trim()
+    if (!cleaned) return
+    if (isLogin ? !ISSUE_OP_LOGIN_RE.test(cleaned) : cleaned.length > 50) return
+    const lower = cleaned.toLowerCase()
+    const oppIdx = opposite.findIndex((item) => item.toLowerCase() === lower)
+    if (oppIdx >= 0) opposite.splice(oppIdx, 1)
+    if (!list.some((item) => item.toLowerCase() === lower) && list.length < MAX_ISSUE_OP_ITEMS) {
+      list.push(cleaned)
+    }
+  }
+
+  /** @param {string} argsRaw @returns {string[]} */
+  const tokenizeArgs = (argsRaw) => {
+    const tokens = /** @type {string[]} */ ([])
+    const re = /"([^"]+)"|'([^']+)'|([^,\s]+)/g
+    let m
+    while ((m = re.exec(argsRaw)) !== null) {
+      const val = (m[1] ?? m[2] ?? m[3] ?? '').trim()
+      if (val) tokens.push(val)
+    }
+    return tokens
+  }
+
+  const sanitized = stripCodeAndUrls(String(rawText ?? ''))
+  const lines = sanitized.split(/\r?\n/)
+  const remainingLines = /** @type {string[]} */ ([])
+  const cmdRe = /(?:^|(?<=\s))\/(assign|unassign|label|unlabel)(?=\s|$)([\s\S]*?)(?=\s\/[A-Za-z]|$)/gi
+
+  for (const line of lines) {
+    let lineRemainder = line
+    const matches = [...line.matchAll(cmdRe)]
+    if (matches.length > 0) {
+      for (const m of matches) {
+        const cmd = m[1].toLowerCase()
+        const args = tokenizeArgs(m[2] ?? '')
+        if (cmd === 'assign') {
+          for (const a of args) pushOp(addAssignees, removeAssignees, a, true)
+        } else if (cmd === 'unassign') {
+          for (const a of args) pushOp(removeAssignees, addAssignees, a, true)
+        } else if (cmd === 'label') {
+          for (const l of args) pushOp(addLabels, removeLabels, l, false)
+        } else if (cmd === 'unlabel') {
+          for (const l of args) pushOp(removeLabels, addLabels, l, false)
+        }
+      }
+      lineRemainder = line.replace(cmdRe, ' ').trim()
+    }
+    if (lineRemainder.trim()) remainingLines.push(lineRemainder.trim())
+  }
+
+  const hasOps =
+    addAssignees.length > 0 ||
+    removeAssignees.length > 0 ||
+    addLabels.length > 0 ||
+    removeLabels.length > 0
+  return {
+    hasOps,
+    ops: { addAssignees, removeAssignees, addLabels, removeLabels },
+    remainingText: remainingLines.join('\n').trim(),
+  }
+}
+
+/** @param {{ applied?: Record<string, string[]>; errors?: string[] }} res @param {boolean} isZh */
+function formatIssueOpsReceipt(res, isZh) {
+  const applied = res.applied && typeof res.applied === 'object' ? res.applied : {}
+  const parts = /** @type {string[]} */ ([])
+  if (Array.isArray(applied.addAssignees) && applied.addAssignees.length > 0) {
+    const list = applied.addAssignees.map((u) => `@${u}`).join(', ')
+    parts.push(isZh ? `已指派：${list}` : `Assigned: ${list}`)
+  }
+  if (Array.isArray(applied.removeAssignees) && applied.removeAssignees.length > 0) {
+    const list = applied.removeAssignees.map((u) => `@${u}`).join(', ')
+    parts.push(isZh ? `已移除指派：${list}` : `Unassigned: ${list}`)
+  }
+  if (Array.isArray(applied.addLabels) && applied.addLabels.length > 0) {
+    const list = applied.addLabels.join(', ')
+    parts.push(isZh ? `已加标签：${list}` : `Labeled: ${list}`)
+  }
+  if (Array.isArray(applied.removeLabels) && applied.removeLabels.length > 0) {
+    const list = applied.removeLabels.join(', ')
+    parts.push(isZh ? `已去标签：${list}` : `Unlabeled: ${list}`)
+  }
+  const errors = Array.isArray(res.errors) ? res.errors.filter(Boolean) : []
+  if (errors.length > 0) {
+    const head = parts.length > 0 ? `⚠️ ${parts.join(' · ')} | ` : '⚠️ '
+    return clip(`${head}${isZh ? '失败：' : 'Failed: '}${errors.join('; ')}`, 1000)
+  }
+  return parts.length > 0 ? `✅ ${parts.join(' · ')}` : ''
+}
+
+/**
  * @param {DeliveryEnvelope} delivery
- * @returns {Array<{ entry: BotEntry; rule: BotCommandRule | null }>}
+ * @returns {Array<{ entry: BotEntry; rule: BotCommandRule | null; rules: BotCommandRule[] }>}
  */
 function matchEntriesWithRule(delivery) {
   const wantRepo = delivery.repo.toLowerCase()
@@ -1234,17 +1352,19 @@ function matchEntriesWithRule(delivery) {
     )
   })
   if (all.length === 0) return []
-  /** @type {Array<{ entry: BotEntry; rule: BotCommandRule | null }>} */
+  /** @type {Array<{ entry: BotEntry; rule: BotCommandRule | null; rules: BotCommandRule[] }>} */
   const byTrigger = []
   for (const entry of all) {
-    const matched = entry.rules.find((rule) => {
+    const matchedRules = entry.rules.filter((rule) => {
       if (!matchesTrigger(delivery.summary, delivery.title, rule.command)) return false
       if (Array.isArray(rule.repos) && rule.repos.length > 0) {
         return rule.repos.some((r) => r.toLowerCase() === wantRepo)
       }
       return true
     })
-    if (matched) byTrigger.push({ entry, rule: matched })
+    if (matchedRules.length > 0) {
+      byTrigger.push({ entry, rule: matchedRules[0], rules: matchedRules })
+    }
   }
   if (byTrigger.length > 0) return byTrigger
   const permissive = all.filter((entry) => !resolveEffectiveRequireTrigger(entry.ref.id).requireTrigger)
@@ -1253,32 +1373,50 @@ function matchEntriesWithRule(delivery) {
     const byHandle = permissive.filter(
       (entry) => entry.ref.botHandle.toLowerCase() === delivery.mentionHandle?.toLowerCase(),
     )
-    if (byHandle.length > 0) return byHandle.map((entry) => ({ entry, rule: null }))
+    if (byHandle.length > 0) return byHandle.map((entry) => ({ entry, rule: null, rules: [] }))
   }
-  return permissive.map((entry) => ({ entry, rule: null }))
+  return permissive.map((entry) => ({ entry, rule: null, rules: [] }))
 }
 
-/** @param {DeliveryEnvelope} delivery @param {boolean} isZh @param {BotCommandRule | null} [matchedRule] */
+/** @param {DeliveryEnvelope} delivery @param {boolean} isZh @param {BotCommandRule | BotCommandRule[] | null} [matchedRule] */
 function formatInboundText(delivery, isZh, matchedRule = null) {
-  const rulePrefix =
-    matchedRule && matchedRule.prompt
-      ? isZh
-        ? `[命中指派指令：${matchedRule.command}]\n指令提示词：\n${matchedRule.prompt}\n\n`
-        : `[Matched dispatch command: ${matchedRule.command}]\nCommand prompt:\n${matchedRule.prompt}\n\n`
-      : ''
+  const matchedList = Array.isArray(matchedRule)
+    ? matchedRule
+    : matchedRule
+      ? [matchedRule]
+      : []
+  const promptBlocks = matchedList
+    .filter((r) => r && r.prompt)
+    .map((r) =>
+      isZh
+        ? `[命中指派指令：${r.command}]\n指令提示词：\n${r.prompt}`
+        : `[Matched dispatch command: ${r.command}]\nCommand prompt:\n${r.prompt}`,
+    )
+  const rulePrefix = promptBlocks.length > 0 ? `${promptBlocks.join('\n\n')}\n\n` : ''
   const labelsPart =
     Array.isArray(delivery.labels) && delivery.labels.length > 0
       ? isZh
         ? ` · 标签：${delivery.labels.join(', ')}`
         : ` · Labels: ${delivery.labels.join(', ')}`
       : ''
+  const extraParts = /** @type {string[]} */ ([])
+  if (delivery.assignee) {
+    extraParts.push(isZh ? `指派对象：@${delivery.assignee}` : `Assignee: @${delivery.assignee}`)
+  }
+  if (delivery.addedLabel) {
+    extraParts.push(isZh ? `新贴标签：${delivery.addedLabel}` : `Added label: ${delivery.addedLabel}`)
+  }
+  if (delivery.removedLabel) {
+    extraParts.push(isZh ? `移除标签：${delivery.removedLabel}` : `Removed label: ${delivery.removedLabel}`)
+  }
+  const extraPart = extraParts.length > 0 ? ` · ${extraParts.join(' · ')}` : ''
   const target = delivery.number > 0 ? `${delivery.repo}#${delivery.number}` : delivery.repo
   const header = [
     `[GitHub ${delivery.event}.${delivery.action}] ${target}`,
     delivery.title ? (isZh ? `标题：${delivery.title}` : `Title: ${delivery.title}`) : '',
     isZh
-      ? `作者：@${delivery.authorLogin} · 状态：${delivery.state}${labelsPart}`
-      : `Author: @${delivery.authorLogin} · State: ${delivery.state}${labelsPart}`,
+      ? `作者：@${delivery.authorLogin} · 状态：${delivery.state}${labelsPart}${extraPart}`
+      : `Author: @${delivery.authorLogin} · State: ${delivery.state}${labelsPart}${extraPart}`,
     delivery.url ? (isZh ? `链接：${delivery.url}` : `URL: ${delivery.url}`) : '',
   ]
     .filter(Boolean)
@@ -1642,6 +1780,35 @@ kettu.on('network.ws.message', async ({ id, data }) => {
     }
     return
   }
+  if (parsed?.type === 'issue_ops_result') {
+    const meta = parsed.deliveryId ? pendingIssueOps.get(parsed.deliveryId) : undefined
+    if (parsed.deliveryId) pendingIssueOps.delete(parsed.deliveryId)
+    const repo = parsed.repo || meta?.repo || ''
+    const number = Number(parsed.number ?? meta?.number ?? 0)
+    const installationId = Number(parsed.installationId ?? meta?.installationId ?? 0)
+    const receipt = formatIssueOpsReceipt(parsed, meta?.isZh ?? (await isAppZh()))
+    if (parsed.ok) {
+      console.info(`Issue ops applied for ${repo}#${number}: ${receipt}`)
+    } else {
+      console.warn(`Issue ops partial/failed for ${repo}#${number}: ${receipt || parsed.error || 'unknown'}`)
+    }
+    if (receipt && repo && number > 0 && installationId > 0) {
+      await kettu
+        .call('network.ws.send', {
+          id,
+          data: JSON.stringify({
+            type: 'reply',
+            deliveryId: parsed.deliveryId ?? '',
+            repo,
+            number,
+            installationId,
+            body: receipt,
+          }),
+        })
+        .catch(() => {})
+    }
+    return
+  }
   if (parsed?.type !== 'delivery' || !parsed.deliveryId || !parsed.repo) return
 
   const delivery = /** @type {DeliveryEnvelope} */ (parsed)
@@ -1670,8 +1837,89 @@ kettu.on('network.ws.message', async ({ id, data }) => {
     commentId: delivery.commentId,
   })
 
-  const matched = matchEntriesWithRule(delivery)
+  const isZh = await isAppZh()
+  const auth = await readStoredAuth()
+  const effectiveRole =
+    !delivery.fromBot && delivery.authorId && auth?.githubId && delivery.authorId === auth.githubId
+      ? 'owner'
+      : delivery.authorRole
+  const effectiveDelivery = effectiveRole === delivery.authorRole ? delivery : { ...delivery, authorRole: effectiveRole }
+
+  // Execute slash write directives (/assign, /unassign, /label, /unlabel) for owner/maintainer only.
+  const canParseOps =
+    delivery.number > 0 &&
+    Boolean(delivery.installationId) &&
+    !delivery.fromBot &&
+    ISSUE_OPS_EVENTS.has(`${String(delivery.event).toLowerCase()}:${String(delivery.action).toLowerCase()}`)
+  const parsedOps = canParseOps ? parseIssueOps(delivery.summary) : { hasOps: false, ops: null, remainingText: delivery.summary }
+  let opsDispatched = false
+  if (parsedOps.hasOps && parsedOps.ops) {
+    if (effectiveRole === 'owner' || effectiveRole === 'maintainer') {
+      if (pendingIssueOps.size >= MAX_PENDING_ISSUE_OPS) {
+        const oldest = pendingIssueOps.keys().next().value
+        if (oldest !== undefined) pendingIssueOps.delete(oldest)
+      }
+      pendingIssueOps.set(delivery.deliveryId, {
+        repo: delivery.repo,
+        number: delivery.number,
+        installationId: /** @type {number} */ (delivery.installationId),
+        isZh,
+      })
+      opsDispatched = true
+      await kettu
+        .call('network.ws.send', {
+          id,
+          data: JSON.stringify({
+            type: 'issue_ops',
+            deliveryId: delivery.deliveryId,
+            repo: delivery.repo,
+            number: delivery.number,
+            installationId: delivery.installationId,
+            ops: parsedOps.ops,
+          }),
+        })
+        .catch(() => {})
+    } else {
+      console.info(
+        `Ignored issue_ops on ${target} from non-maintainer @${delivery.authorLogin} (role=${effectiveRole})`,
+      )
+    }
+  }
+
+  // If the comment consisted solely of /assign /unassign /label /unlabel ops, do not wake Bots.
+  const routingDelivery = parsedOps.hasOps
+    ? { ...effectiveDelivery, summary: parsedOps.remainingText }
+    : effectiveDelivery
+  if (parsedOps.hasOps && !parsedOps.remainingText) {
+    await kettu
+      .call('network.ws.send', {
+        id,
+        data: JSON.stringify({
+          type: 'ack',
+          deliveryId: delivery.deliveryId,
+          status: opsDispatched ? 'accepted' : 'rejected',
+          ...(!opsDispatched ? { reason: 'issue_ops requires owner or maintainer role' } : {}),
+        }),
+      })
+      .catch(() => {})
+    return
+  }
+
+  const matched = matchEntriesWithRule(routingDelivery)
   if (matched.length === 0) {
+    if (opsDispatched) {
+      await kettu
+        .call('network.ws.send', {
+          id,
+          data: JSON.stringify({
+            type: 'ack',
+            deliveryId: delivery.deliveryId,
+            status: 'accepted',
+          }),
+        })
+        .catch(() => {})
+      return
+    }
     console.warn(`No matching Bot for ${delivery.event}.${delivery.action} ${target} (entries=${entries.size})`)
     await kettu
       .call('network.ws.send', {
@@ -1687,13 +1935,6 @@ kettu.on('network.ws.message', async ({ id, data }) => {
     return
   }
 
-  const isZh = await isAppZh()
-  const auth = await readStoredAuth()
-  const effectiveRole =
-    !delivery.fromBot && delivery.authorId && auth?.githubId && delivery.authorId === auth.githubId
-      ? 'owner'
-      : delivery.authorRole
-  const effectiveDelivery = effectiveRole === delivery.authorRole ? delivery : { ...delivery, authorRole: effectiveRole }
   const threadKey = delivery.number > 0 ? `${delivery.repo}#${delivery.number}` : delivery.repo
   const evLower = String(delivery.event ?? '').toLowerCase()
   const shouldApplyDedup = DEDUP_EVENTS.has(evLower) && delivery.number > 0
@@ -1705,7 +1946,7 @@ kettu.on('network.ws.message', async ({ id, data }) => {
   let dedupedCount = 0
   let lastReason = ''
 
-  for (const { entry, rule } of matched) {
+  for (const { entry, rules } of matched) {
     if (!entry.knowsRoles && (delivery.fromBot || effectiveRole !== 'owner')) {
       lastReason = 'Dropped on older Kettu host without role filtering'
       console.warn(`Dropped ${delivery.deliveryId} for @${entry.ref.botHandle}: knowsRoles=false role=${effectiveRole} fromBot=${delivery.fromBot}`)
@@ -1738,7 +1979,7 @@ kettu.on('network.ws.message', async ({ id, data }) => {
         senderId: delivery.authorId || delivery.authorLogin,
         senderLabel: `@${delivery.authorLogin} · ${threadKey}`,
         isDirect: false,
-        text: formatInboundText(effectiveDelivery, isZh, rule),
+        text: formatInboundText(routingDelivery, isZh, rules),
         externalUrl: delivery.url || null,
         scope: delivery.repo,
         key: threadKey,

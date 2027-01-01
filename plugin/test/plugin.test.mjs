@@ -1324,3 +1324,138 @@ test('event action filters, addedLabel precision, and persisted dedup prevent du
 
   await reloaded.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
 })
+
+test('multi-directive comment executes assign/unassign/label/unlabel for maintainers and merges multiple Bot rules', async () => {
+  let socketId = ''
+  const sentFrames = []
+  const plugin = loadPlugin(PLUGIN_DIR, {
+    storage: {
+      ...AUTH_STORAGE,
+      bot_command_rules: {
+        'conn-bug': [
+          { command: '/bug', prompt: 'Check logs', repos: null },
+          { command: '/xa', prompt: 'Write PRD note', repos: null },
+        ],
+      },
+      bot_require_trigger: { 'conn-bug': true, 'conn-plugin': true },
+    },
+    credentials: { 'conn-bug': { trigger: '/bug' }, 'conn-plugin': { trigger: '/plugin' } },
+    botsList: () => ({
+      bots: [
+        { id: 'bot-bug', handle: 'bug', name: '你来找Bug', paused: false, isDefault: true, replyMode: 'summary', scope: [] },
+        { id: 'bot-plugin', handle: 'plugin', name: '你来写插件', paused: false, isDefault: false, replyMode: 'summary', scope: [] },
+      ],
+      defaultBotId: 'bot-bug',
+      roles: true,
+    }),
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        ok: true,
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketId = socket.id
+    },
+    wsSend: (frame) => sentFrames.push(JSON.parse(frame.data)),
+  })
+
+  await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_BUG })
+  await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_PLUGIN })
+  await plugin.emit('network.ws.open', { id: socketId })
+
+  const base = {
+    type: 'delivery',
+    event: 'issue_comment',
+    action: 'created',
+    installationId: 199869985,
+    repo: 'sealos-apps/manta',
+    number: 130,
+    title: 'Multi op',
+    state: 'open',
+    labels: [],
+    commentId: 500,
+    authorId: '4150905',
+    authorLogin: 'cuisongliu',
+    authorRole: 'owner',
+    fromBot: false,
+    mentionHandle: null,
+    url: 'https://github.com/sealos-apps/manta/issues/130#issuecomment-500',
+    createdAt: '2027-01-01T00:00:00Z',
+  }
+
+  // 1) Mixed single-line ops + 2 rules on same Bot + 1 rule on another Bot + ignored code block
+  sentFrames.length = 0
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({
+      ...base,
+      deliveryId: 'op-1',
+      summary: '```text\n/label ignored\n```\n/label bug,p1 "needs triage" /unlabel old /assign @alice @bob /unassign @carol /unassign @bob /assign @bob /bug check /xa review /plugin docs',
+    }),
+  })
+  const opsFrame = sentFrames.find((f) => f.type === 'issue_ops' && f.deliveryId === 'op-1')
+  assert.ok(opsFrame, 'should dispatch issue_ops to relay')
+  assert.deepEqual(opsFrame.ops.addLabels, ['bug', 'p1', 'needs triage'])
+  assert.deepEqual(opsFrame.ops.removeLabels, ['old'])
+  assert.deepEqual(opsFrame.ops.addAssignees, ['alice', 'bob'])
+  assert.deepEqual(opsFrame.ops.removeAssignees, ['carol'])
+
+  // Both Bots triggered, AND conn-bug received BOTH prompts merged!
+  const bugMsg = plugin.inbounds.find((m) => m.connection === 'conn-bug' && m.deliveryId === 'op-1')
+  const pluginMsg = plugin.inbounds.find((m) => m.connection === 'conn-plugin' && m.deliveryId === 'op-1')
+  assert.ok(bugMsg && pluginMsg, 'both Bots should fire from one comment')
+  assert.match(bugMsg.text, /Check logs/)
+  assert.match(bugMsg.text, /Write PRD note/)
+
+  // Receipt posted on issue_ops_result
+  sentFrames.length = 0
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({
+      type: 'issue_ops_result',
+      deliveryId: 'op-1',
+      ok: true,
+      repo: 'sealos-apps/manta',
+      number: 130,
+      installationId: 199869985,
+      applied: opsFrame.ops,
+      errors: [],
+    }),
+  })
+  const receiptFrame = sentFrames.find((f) => f.type === 'reply' && f.deliveryId === 'op-1')
+  assert.ok(receiptFrame, 'should send receipt comment after issue_ops_result')
+  assert.match(receiptFrame.body, /@alice/)
+  assert.match(receiptFrame.body, /bug, p1, needs triage/)
+
+  // 2) Ops-only comment executes ops and wakes ZERO Bots
+  const prevInbounds = plugin.inbounds.length
+  sentFrames.length = 0
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'op-only', summary: '/label p0\n/assign @alice' }),
+  })
+  assert.ok(sentFrames.some((f) => f.type === 'issue_ops' && f.deliveryId === 'op-only'))
+  assert.equal(plugin.inbounds.length, prevInbounds, 'ops-only comment must not wake Bots')
+
+  // 3) Stranger (`other`) cannot execute write ops
+  sentFrames.length = 0
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({
+      ...base,
+      deliveryId: 'op-stranger',
+      authorId: '99999',
+      authorLogin: 'stranger',
+      authorRole: 'other',
+      summary: '/label p0 /assign @evil',
+    }),
+  })
+  assert.equal(sentFrames.some((f) => f.type === 'issue_ops'), false, 'non-maintainer must never execute write ops')
+
+  await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
+  await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
+})
