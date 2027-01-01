@@ -913,6 +913,15 @@ test('CI filter defaults to completed only and supports custom actions and failu
     ['ci-4', 'ci-5'],
     'default should only deliver completed CI events',
   )
+  assert.ok(
+    plugin.logs.some((l) => l.level === 'info' && /Skipped workflow_run\.in_progress sealos-apps\/manta#101.*ciActions/.test(l.text)),
+    'CI action filter should emit an info Skipped log instead of warn',
+  )
+  assert.equal(
+    plugin.logs.some((l) => l.level === 'warn' && /workflow_run\.in_progress/.test(l.text)),
+    false,
+    'CI action filter should not log warn for intentionally filtered progress events',
+  )
 
   // Live toggle: ciFailuresOnly = true
   plugin.setSetting('ciFailuresOnly', true)
