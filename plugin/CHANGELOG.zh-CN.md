@@ -1,5 +1,9 @@
 # 更新日志
 
+## 0.7.5 - 2027-01-01
+
+- 在 `plugin/plugin.json` 补齐 `locales["zh-CN"].about` 与 `locales["en"].about` 完整中英文简介说明，符合 Kettu 官方 Marketplace 详情页元数据规范（未发布到市场）。
+
 ## 0.7.4 - 2027-01-01
 
 - 将「监听事件」设置从手填逗号文本框升级为 **`multiselect` 多选下拉**，完整列出服务端支持的 7 类事件（`issues`、`issue_comment`、`pull_request`、`pull_request_review`、`pull_request_review_comment`、`check_run`、`workflow_run`），并监听 `settings.changed` 实时同步到中转服务。
