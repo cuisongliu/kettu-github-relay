@@ -1,0 +1,75 @@
+name: Plugin Release Package
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Read plugin version and build zip
+        id: pkg
+        run: |
+          VERSION="$(node -p "require('./plugin/plugin.json').version")"
+          TAG="${GITHUB_REF_NAME}"
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${TAG}" != "v${VERSION}" ]]; then
+            echo "Tag ${TAG} does not match plugin/plugin.json version v${VERSION}" >&2
+            exit 1
+          fi
+          OUT_DIR="${RUNNER_TEMP}/release"
+          mkdir -p "${OUT_DIR}"
+          ZIP_VERSIONED="github-relay-bot-v${VERSION}.zip"
+          ZIP_LATEST="github-relay-bot.zip"
+          (
+            cd plugin
+            zip -r "${OUT_DIR}/${ZIP_VERSIONED}" \
+              plugin.json \
+              README.md \
+              README.zh-CN.md \
+              CHANGELOG.md \
+              CHANGELOG.zh-CN.md \
+              assets \
+              sh.kettu
+          )
+          cp "${OUT_DIR}/${ZIP_VERSIONED}" "${OUT_DIR}/${ZIP_LATEST}"
+          (
+            cd "${OUT_DIR}"
+            sha256sum "${ZIP_VERSIONED}" "${ZIP_LATEST}" > SHA256SUMS.txt
+          )
+          echo "=== Archive contents ==="
+          unzip -l "${OUT_DIR}/${ZIP_VERSIONED}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "tag=v${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "out_dir=${OUT_DIR}" >> "${GITHUB_OUTPUT}"
+          echo "zip_versioned=${ZIP_VERSIONED}" >> "${GITHUB_OUTPUT}"
+          echo "zip_latest=${ZIP_LATEST}" >> "${GITHUB_OUTPUT}"
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.pkg.outputs.tag }}"
+          OUT_DIR="${{ steps.pkg.outputs.out_dir }}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              "${OUT_DIR}/${{ steps.pkg.outputs.zip_versioned }}" \
+              "${OUT_DIR}/${{ steps.pkg.outputs.zip_latest }}" \
+              "${OUT_DIR}/SHA256SUMS.txt" \
+              --clobber
+          else
+            gh release create "${TAG}" \
+              "${OUT_DIR}/${{ steps.pkg.outputs.zip_versioned }}" \
+              "${OUT_DIR}/${{ steps.pkg.outputs.zip_latest }}" \
+              "${OUT_DIR}/SHA256SUMS.txt" \
+              --title "GitHub Relay Bot ${TAG}" \
+              --generate-notes
+          fi

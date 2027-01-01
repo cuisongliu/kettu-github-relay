@@ -16,25 +16,31 @@
 
 ## 如何安装这个插件
 
-本仓库为 monorepo（同时包含 `plugin/` 和 `server/`），安装时请务必选择 **`plugin/` 子目录**（不要选仓库根目录）。
+**无需 `git clone`，直接下载 `.zip` 或粘贴链接即可安装。**
 
-### 方式一：从本地文件夹安装（推荐）
+### 方式一：下载 Release `.zip` 文件直接导入（最省事，推荐）
 
-1. 克隆仓库到本机（任意目录即可，建议固定位置方便后续更新）：
-   ```bash
-   git clone https://github.com/cuisongliu/kettu-github-relay.git
-   ```
-2. 打开 Kettu，进入 **Marketplace（市场）› Add（添加）› From a folder or file…（从文件夹或文件…）**，选择 `kettu-github-relay/plugin` 目录。
-3. 核对权限卡片（`bots.bridge`、`network:regokokhxkvd.usw-1.sealos.app`、`system.open`）后点击 **Install（安装）**。
+1. 点击直接下载最新版本安装包：[**github-relay-bot.zip**](https://github.com/cuisongliu/kettu-github-relay/releases/latest/download/github-relay-bot.zip)（或在 [Releases 页面](https://github.com/cuisongliu/kettu-github-relay/releases) 选指定版本）。
+2. 打开 Kettu，进入 **Marketplace（市场）› Add（添加）› From a folder or file…（从文件夹或文件…）**，直接选中刚才下载的 `.zip` 文件。
+3. 核对权限卡片（`bots.bridge`、`network:regokokhxkvd.usw-1.sealos.app`、`system.open`）后点 **Install（安装）**。
 4. 安装过程**不会**自动弹出登录，也不会发起任何网络请求。
 
-> **后续更新**：在克隆目录执行 `git pull`，然后在 Kettu 插件列表/详情页菜单点 **Reload（重新加载）** 即可，已保存的登录态、设置与选仓记录会保留。（本地目录安装不会自动更新。）
+### 方式二：直接发 GitHub 链接给 Kettu Agent 安装
 
-### 方式二：让 Kettu Agent 帮你安装
+在 Kettu 对话里直接发送下面的链接让 Agent 安装（免 clone）：
 
-在任意拥有目录读取权限的 Kettu 对话中，告诉 Agent 你克隆的 `kettu-github-relay/plugin` 绝对路径，让它调用 `install_extension` 安装，你在弹出的权限卡片上点确认即可。
+```text
+https://github.com/cuisongliu/kettu-github-relay/tree/main/plugin
+```
 
-> **说明**：目前插件尚未发布到 Kettu 市场，请使用以上本地目录方式安装。
+<details>
+<summary>方式三：开发者本地目录安装</summary>
+
+1. `git clone https://github.com/cuisongliu/kettu-github-relay.git`
+2. 打开 **Marketplace › Add › From a folder or file…**，选择仓库内的 **`plugin/` 子目录**（不要选仓库根目录）。
+3. 后续更新：`git pull` 后在插件菜单点 **Reload（重新加载）** 即可，登录态与选仓记录会保留。
+
+</details>
 
 ## Kettu 插件使用说明
 
