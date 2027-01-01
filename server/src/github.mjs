@@ -366,6 +366,154 @@ export async function addAppEyesReaction(params) {
   return addAppReaction({ ...params, content: 'eyes' })
 }
 
+const GITHUB_LOGIN_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
+const MAX_ISSUE_OP_ITEMS = 10
+
+/** @param {unknown} raw @returns {string[]} */
+export function sanitizeAssignees(raw) {
+  if (!Array.isArray(raw)) return []
+  /** @type {string[]} */
+  const out = []
+  const seen = new Set()
+  for (const item of raw) {
+    const login = String(item ?? '').trim().replace(/^@+/, '')
+    if (!GITHUB_LOGIN_PATTERN.test(login)) continue
+    const lower = login.toLowerCase()
+    if (seen.has(lower)) continue
+    seen.add(lower)
+    out.push(login)
+    if (out.length >= MAX_ISSUE_OP_ITEMS) break
+  }
+  return out
+}
+
+/** @param {unknown} raw @returns {string[]} */
+export function sanitizeLabels(raw) {
+  if (!Array.isArray(raw)) return []
+  /** @type {string[]} */
+  const out = []
+  const seen = new Set()
+  for (const item of raw) {
+    const name = String(item ?? '').replace(/[\r\n\t]+/g, ' ').trim()
+    if (!name || name.length > 50) continue
+    const lower = name.toLowerCase()
+    if (seen.has(lower)) continue
+    seen.add(lower)
+    out.push(name)
+    if (out.length >= MAX_ISSUE_OP_ITEMS) break
+  }
+  return out
+}
+
+/**
+ * Adds one or more assignees to an issue or pull request as the GitHub App bot.
+ * @param {{ appId: string; privateKeyPem: string; installationId: number; repo: string; number: number; assignees: string[]; apiBase?: string }} params
+ */
+export async function addAppAssignees({ appId, privateKeyPem, installationId, repo, number, assignees, apiBase }) {
+  const clean = sanitizeAssignees(assignees)
+  if (clean.length === 0) return []
+  const base = normalizeApiBase(apiBase)
+  const token = await getInstallationToken({ appId, privateKeyPem, installationId, apiBase: base })
+  const res = await fetch(`${base}/repos/${repo}/issues/${number}/assignees`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: 'application/vnd.github+json',
+      'content-type': 'application/json',
+      'x-github-api-version': API_VERSION,
+      'user-agent': USER_AGENT,
+    },
+    body: JSON.stringify({ assignees: clean }),
+  })
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(`Add assignees failed (HTTP ${res.status}): ${text.slice(0, 200)}`)
+  }
+  return clean
+}
+
+/**
+ * Removes one or more assignees from an issue or pull request as the GitHub App bot.
+ * @param {{ appId: string; privateKeyPem: string; installationId: number; repo: string; number: number; assignees: string[]; apiBase?: string }} params
+ */
+export async function removeAppAssignees({ appId, privateKeyPem, installationId, repo, number, assignees, apiBase }) {
+  const clean = sanitizeAssignees(assignees)
+  if (clean.length === 0) return []
+  const base = normalizeApiBase(apiBase)
+  const token = await getInstallationToken({ appId, privateKeyPem, installationId, apiBase: base })
+  const res = await fetch(`${base}/repos/${repo}/issues/${number}/assignees`, {
+    method: 'DELETE',
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: 'application/vnd.github+json',
+      'content-type': 'application/json',
+      'x-github-api-version': API_VERSION,
+      'user-agent': USER_AGENT,
+    },
+    body: JSON.stringify({ assignees: clean }),
+  })
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(`Remove assignees failed (HTTP ${res.status}): ${text.slice(0, 200)}`)
+  }
+  return clean
+}
+
+/**
+ * Adds one or more labels to an issue or pull request as the GitHub App bot.
+ * @param {{ appId: string; privateKeyPem: string; installationId: number; repo: string; number: number; labels: string[]; apiBase?: string }} params
+ */
+export async function addAppLabels({ appId, privateKeyPem, installationId, repo, number, labels, apiBase }) {
+  const clean = sanitizeLabels(labels)
+  if (clean.length === 0) return []
+  const base = normalizeApiBase(apiBase)
+  const token = await getInstallationToken({ appId, privateKeyPem, installationId, apiBase: base })
+  const res = await fetch(`${base}/repos/${repo}/issues/${number}/labels`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: 'application/vnd.github+json',
+      'content-type': 'application/json',
+      'x-github-api-version': API_VERSION,
+      'user-agent': USER_AGENT,
+    },
+    body: JSON.stringify({ labels: clean }),
+  })
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(`Add labels failed (HTTP ${res.status}): ${text.slice(0, 200)}`)
+  }
+  return clean
+}
+
+/**
+ * Removes one or more labels from an issue or pull request as the GitHub App bot.
+ * Treats HTTP 404 (label not currently on the issue) as idempotent success.
+ * @param {{ appId: string; privateKeyPem: string; installationId: number; repo: string; number: number; labels: string[]; apiBase?: string }} params
+ */
+export async function removeAppLabels({ appId, privateKeyPem, installationId, repo, number, labels, apiBase }) {
+  const clean = sanitizeLabels(labels)
+  if (clean.length === 0) return []
+  const base = normalizeApiBase(apiBase)
+  const token = await getInstallationToken({ appId, privateKeyPem, installationId, apiBase: base })
+  for (const label of clean) {
+    const res = await fetch(`${base}/repos/${repo}/issues/${number}/labels/${encodeURIComponent(label)}`, {
+      method: 'DELETE',
+      headers: {
+        authorization: `Bearer ${token}`,
+        accept: 'application/vnd.github+json',
+        'x-github-api-version': API_VERSION,
+        'user-agent': USER_AGENT,
+      },
+    })
+    if (!res.ok && res.status !== 404) {
+      const text = await res.text().catch(() => '')
+      throw new Error(`Remove label "${label}" failed (HTTP ${res.status}): ${text.slice(0, 200)}`)
+    }
+  }
+  return clean
+}
+
 /**
  * Exchanges a GitHub OAuth authorization code for a short-lived user access token.
  * @param {{ clientId: string; clientSecret: string; code: string; redirectUri: string; oauthBase?: string }} params

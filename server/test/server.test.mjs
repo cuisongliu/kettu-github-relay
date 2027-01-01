@@ -13,7 +13,18 @@ import {
   verifySetupAuth,
 } from '../src/crypto.mjs'
 import { renderLandingPageHtml } from '../src/landing.mjs'
-import { ALLOWED_REACTIONS, removeAppReaction, renderManifestCallbackHtml, renderManifestSetupHtml } from '../src/github.mjs'
+import {
+  ALLOWED_REACTIONS,
+  addAppAssignees,
+  addAppLabels,
+  removeAppAssignees,
+  removeAppLabels,
+  removeAppReaction,
+  renderManifestCallbackHtml,
+  renderManifestSetupHtml,
+  sanitizeAssignees,
+  sanitizeLabels,
+} from '../src/github.mjs'
 import { createRelayServer, resolvePrivateKeyPem } from '../src/index.mjs'
 import { RelayStore } from '../src/store.mjs'
 import {
@@ -117,6 +128,36 @@ test('compactWebhookEvent trims oversized unicode payload <= 16 KB and maps role
     ownerGithubIds: new Set(['1']),
   })
   assert.equal(openedEnv.addedLabel, undefined)
+
+  const unlabeledEnv = compactWebhookEvent({
+    deliveryId: 'd-unlabeled',
+    event: 'issues',
+    payload: {
+      action: 'unlabeled',
+      installation: { id: 12 },
+      repository: { full_name: 'sealos-apps/manta' },
+      issue: { number: 125, title: 'Bug', state: 'open', labels: [] },
+      label: { name: 'triage' },
+      sender: { id: 1, login: 'cuisongliu', type: 'User' },
+    },
+    ownerGithubIds: new Set(['1']),
+  })
+  assert.equal(unlabeledEnv.removedLabel, 'triage')
+
+  const assignedEnv = compactWebhookEvent({
+    deliveryId: 'd-assigned',
+    event: 'issues',
+    payload: {
+      action: 'assigned',
+      installation: { id: 12 },
+      repository: { full_name: 'sealos-apps/manta' },
+      issue: { number: 125, title: 'Bug', state: 'open', labels: [] },
+      assignee: { login: 'alice', id: 99 },
+      sender: { id: 1, login: 'cuisongliu', type: 'User' },
+    },
+    ownerGithubIds: new Set(['1']),
+  })
+  assert.equal(assignedEnv.assignee, 'alice')
 })
 
 test('manifest HTML escapes values, supports org creation and public default, and highlights Sealos env vars', () => {
@@ -611,5 +652,43 @@ test('GET and HEAD / and /health return HTTP 200', async () => {
     }
   } finally {
     await app.close()
+  }
+})
+
+test('sanitizeAssignees/sanitizeLabels and App assign/label helpers (including 404 idempotency)', async () => {
+  assert.deepEqual(sanitizeAssignees(['@alice', 'ALICE', 'bad user!', 'bob']), ['alice', 'bob'])
+  assert.deepEqual(sanitizeLabels([' bug ', 'BUG', 'needs triage', 'x'.repeat(60)]), ['bug', 'needs triage'])
+
+  const kp = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const pem = kp.privateKey.export({ type: 'pkcs8', format: 'pem' })
+  const calls = []
+  const origFetch = globalThis.fetch
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), method: init?.method, body: init?.body ? JSON.parse(init.body) : null })
+    if (String(url).includes('/access_tokens')) {
+      return new Response(JSON.stringify({ token: 'ghs_test', expires_at: new Date(Date.now() + 600_000).toISOString() }), { status: 201 })
+    }
+    if (String(url).endsWith('/labels/missing')) {
+      return new Response(JSON.stringify({ message: 'Label does not exist' }), { status: 404 })
+    }
+    return new Response(JSON.stringify({ ok: true }), { status: 200 })
+  }
+  try {
+    const base = { appId: '123', privateKeyPem: pem, installationId: 77, repo: 'sealos-apps/manta', number: 125, apiBase: 'https://api.example.test' }
+    assert.deepEqual(await addAppAssignees({ ...base, assignees: ['@alice'] }), ['alice'])
+    assert.deepEqual(await removeAppAssignees({ ...base, assignees: ['bob'] }), ['bob'])
+    assert.deepEqual(await addAppLabels({ ...base, labels: ['bug', 'needs triage'] }), ['bug', 'needs triage'])
+    assert.deepEqual(await removeAppLabels({ ...base, labels: ['missing', 'old'] }), ['missing', 'old'])
+
+    const methods = calls.filter((c) => !c.url.includes('/access_tokens')).map((c) => [c.method, c.url.replace('https://api.example.test', ''), c.body])
+    assert.deepEqual(methods, [
+      ['POST', '/repos/sealos-apps/manta/issues/125/assignees', { assignees: ['alice'] }],
+      ['DELETE', '/repos/sealos-apps/manta/issues/125/assignees', { assignees: ['bob'] }],
+      ['POST', '/repos/sealos-apps/manta/issues/125/labels', { labels: ['bug', 'needs triage'] }],
+      ['DELETE', '/repos/sealos-apps/manta/issues/125/labels/missing', null],
+      ['DELETE', '/repos/sealos-apps/manta/issues/125/labels/old', null],
+    ])
+  } finally {
+    globalThis.fetch = origFetch
   }
 })

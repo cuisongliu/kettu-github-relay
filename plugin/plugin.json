@@ -349,6 +349,97 @@
             "en": "Coalesces burst issues/pull_request events on the same issue or PR within this window. Set 0 to disable. New human comments are never suppressed.",
             "zh-CN": "同一 Issue/PR 在窗口内连发的元数据事件只触发 1 次（填 0 关闭）；人工新评论不受影响。"
           }
+        },
+        {
+          "key": "issueOpsAllowedRoles",
+          "type": "multiselect",
+          "default": [
+            "owner",
+            "maintainer"
+          ],
+          "title": {
+            "en": "Roles allowed to run write commands",
+            "zh-CN": "允许执行指派/标签写操作的角色"
+          },
+          "description": {
+            "en": "Controls who can execute assign/unassign/label/unlabel slash commands. Enabling 'other' lets anyone in public repos edit issues.",
+            "zh-CN": "控制谁能通过评论执行指派/去指派/加标签/去标签；默认仅 owner/maintainer（勾选 other 后公开仓库任何人均可修改）。"
+          },
+          "options": [
+            {
+              "value": "owner",
+              "title": {
+                "en": "Owner (signed-in account)",
+                "zh-CN": "所有者（owner）"
+              }
+            },
+            {
+              "value": "maintainer",
+              "title": {
+                "en": "Maintainers / collaborators",
+                "zh-CN": "维护者 / 协作者（maintainer）"
+              }
+            },
+            {
+              "value": "other",
+              "title": {
+                "en": "Everyone else (caution)",
+                "zh-CN": "其他人（other，慎选）"
+              }
+            }
+          ]
+        },
+        {
+          "key": "assignCommands",
+          "type": "string",
+          "default": "/assign",
+          "title": {
+            "en": "Assign commands (comma-separated)",
+            "zh-CN": "指派指令（支持多个，逗号分隔）"
+          },
+          "description": {
+            "en": "Custom triggers for adding assignees, e.g. /assign, /fp, /owner.",
+            "zh-CN": "用于添加指派人的自定义指令，支持多个，如 /assign, /fp, /指派。"
+          }
+        },
+        {
+          "key": "unassignCommands",
+          "type": "string",
+          "default": "/unassign",
+          "title": {
+            "en": "Unassign commands (comma-separated)",
+            "zh-CN": "取消指派指令（支持多个，逗号分隔）"
+          },
+          "description": {
+            "en": "Custom triggers for removing assignees, e.g. /unassign, /unfp.",
+            "zh-CN": "用于移除指派人的自定义指令，支持多个，如 /unassign, /取消指派。"
+          }
+        },
+        {
+          "key": "labelCommands",
+          "type": "string",
+          "default": "/label",
+          "title": {
+            "en": "Add-label commands (comma-separated)",
+            "zh-CN": "加标签指令（支持多个，逗号分隔）"
+          },
+          "description": {
+            "en": "Custom triggers for adding labels, e.g. /label, /tag.",
+            "zh-CN": "用于添加标签的自定义指令，支持多个，如 /label, /tag, /标签。"
+          }
+        },
+        {
+          "key": "unlabelCommands",
+          "type": "string",
+          "default": "/unlabel",
+          "title": {
+            "en": "Remove-label commands (comma-separated)",
+            "zh-CN": "去标签指令（支持多个，逗号分隔）"
+          },
+          "description": {
+            "en": "Custom triggers for removing labels, e.g. /unlabel, /untag.",
+            "zh-CN": "用于移除标签的自定义指令，支持多个，如 /unlabel, /untag, /去标签。"
+          }
         }
       ],
       "botChannels": [

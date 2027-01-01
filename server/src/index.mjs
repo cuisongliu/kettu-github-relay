@@ -13,7 +13,11 @@ import {
 } from './crypto.mjs'
 import {
   ALLOWED_REACTIONS,
+  addAppAssignees,
+  addAppLabels,
   addAppReaction,
+  removeAppAssignees,
+  removeAppLabels,
   removeAppReaction,
   exchangeManifestCode,
   exchangeOAuthCode,
@@ -291,6 +295,82 @@ export function createRelayServer(options = {}) {
         } catch (err) {
           ws.send(JSON.stringify({ type: 'reply_result', deliveryId, ok: false, error: err instanceof Error ? err.message : String(err) }))
         }
+        return
+      }
+      if (data?.type === 'issue_ops') {
+        const deliveryId = typeof data.deliveryId === 'string' ? data.deliveryId : ''
+        const repo = normalizeRepo(typeof data.repo === 'string' ? data.repo : '')
+        const num = Number(data.number ?? 0)
+        const installationId = Number(data.installationId ?? 0)
+        const ops = data.ops && typeof data.ops === 'object' ? data.ops : {}
+        if (!repo || !Number.isFinite(num) || num <= 0 || !installationId) {
+          ws.send(JSON.stringify({ type: 'issue_ops_result', deliveryId, ok: false, error: 'Invalid issue_ops target or installationId' }))
+          return
+        }
+        if (!identity.isOperator && !identity.allowedRepos.has(repo.toLowerCase())) {
+          ws.send(JSON.stringify({ type: 'issue_ops_result', deliveryId, ok: false, error: 'Forbidden: repository not accessible to this session' }))
+          return
+        }
+        if (!config.appId || !config.privateKeyPem) {
+          ws.send(JSON.stringify({ type: 'issue_ops_result', deliveryId, ok: false, error: 'GitHub App credentials not configured on server' }))
+          return
+        }
+        const common = {
+          appId: config.appId,
+          privateKeyPem: config.privateKeyPem,
+          installationId,
+          repo,
+          number: num,
+          apiBase: config.githubApiBase,
+        }
+        const applied = {
+          addAssignees: /** @type {string[]} */ ([]),
+          removeAssignees: /** @type {string[]} */ ([]),
+          addLabels: /** @type {string[]} */ ([]),
+          removeLabels: /** @type {string[]} */ ([]),
+        }
+        /** @type {string[]} */
+        const errors = []
+        if (Array.isArray(ops.addAssignees) && ops.addAssignees.length > 0) {
+          try {
+            applied.addAssignees = await addAppAssignees({ ...common, assignees: ops.addAssignees })
+          } catch (err) {
+            errors.push(err instanceof Error ? err.message : String(err))
+          }
+        }
+        if (Array.isArray(ops.removeAssignees) && ops.removeAssignees.length > 0) {
+          try {
+            applied.removeAssignees = await removeAppAssignees({ ...common, assignees: ops.removeAssignees })
+          } catch (err) {
+            errors.push(err instanceof Error ? err.message : String(err))
+          }
+        }
+        if (Array.isArray(ops.addLabels) && ops.addLabels.length > 0) {
+          try {
+            applied.addLabels = await addAppLabels({ ...common, labels: ops.addLabels })
+          } catch (err) {
+            errors.push(err instanceof Error ? err.message : String(err))
+          }
+        }
+        if (Array.isArray(ops.removeLabels) && ops.removeLabels.length > 0) {
+          try {
+            applied.removeLabels = await removeAppLabels({ ...common, labels: ops.removeLabels })
+          } catch (err) {
+            errors.push(err instanceof Error ? err.message : String(err))
+          }
+        }
+        ws.send(
+          JSON.stringify({
+            type: 'issue_ops_result',
+            deliveryId,
+            ok: errors.length === 0,
+            repo,
+            number: num,
+            installationId,
+            applied,
+            errors,
+          }),
+        )
       }
     })
 
