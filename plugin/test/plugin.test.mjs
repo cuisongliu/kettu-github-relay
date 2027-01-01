@@ -21,6 +21,9 @@ test('manifest cleanly separates plugin install from console (Plan A)', () => {
   assert.equal(ext.views.every((v) => v.icon === 'pull-request'), true, 'views should use pull-request icon')
   assert.equal(ext.actions.every((a) => a.icon === 'pull-request'), true, 'actions should use pull-request icon')
   assert.equal(ext.slots.every((s) => s.icon === 'pull-request'), true, 'slots should use pull-request icon')
+  assert.equal(ext.botChannels[0].title['zh-CN'], 'GitHub 实时助手', 'channel title should distinguish from built-in GitHub')
+  assert.equal(ext.botChannels[0].title.en, 'GitHub Live Bot', 'channel English title should distinguish from built-in GitHub')
+  assert.equal(ext.slots[0].title['zh-CN'], 'GitHub', 'sidebar slot title should remain concise GitHub')
   const connFields = ext.botChannels[0].connection.fields
   assert.equal(connFields.some((f) => f.type === 'url' || f.type === 'secret' || f.key === 'repos'), false, 'zero URL/Token/manual repo fields in connection modal')
   assert.equal(connFields[0].key, 'trigger')

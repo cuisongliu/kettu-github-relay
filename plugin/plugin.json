@@ -130,8 +130,8 @@
           "id": "github",
           "shortLabel": "GH",
           "title": {
-            "en": "GitHub",
-            "zh-CN": "GitHub"
+            "en": "GitHub Live Bot",
+            "zh-CN": "GitHub 实时助手"
           },
           "description": {
             "en": "Per-Bot repo isolation with shared OAuth login and native roles.",
