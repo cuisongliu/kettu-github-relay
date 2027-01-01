@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.10 - 2027-01-01
+
+- Added CI event actions multiselect (defaults to completed only) and failures-only filter setting for check_run / workflow_run, taking effect live without reloading.
+
 ## 0.8.9 - 2027-01-01
 
 - Show @<github-login> in Bot channel identity label (with paused suffix when 0 repos are selected) so Kettu's connected header reads naturally while keeping compact repo counts in detail.
