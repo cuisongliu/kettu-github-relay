@@ -215,13 +215,10 @@
       if (!bot) return ''
       if (bot.source === 'console') {
         return bot.mode === 'all'
-          ? t('当前来源：控制台设置（全部已开放仓库）', 'Source: console (all authorized repos)')
-          : t('当前来源：控制台为本 Bot 独立保存', 'Source: saved per Bot in console')
+          ? t('当前监听：全部已开放组织与仓库', 'Watching: all authorized orgs and repos')
+          : t('当前监听：已为本 Bot 独立保存（支持跨组织勾选）', 'Watching: saved per Bot (cross-org enabled)')
       }
-      if (bot.source === 'modal') {
-        return t('当前来源：来自渠道弹窗的 repos 字段（点击下方保存可覆盖为本 Bot 可视化勾选）', 'Source: channel modal repos field (save here to override visually)')
-      }
-      return t('当前来源：默认（全部已开放仓库）', 'Source: default (all authorized repos)')
+      return t('当前监听：默认全部已开放组织与仓库', 'Watching: default (all authorized orgs and repos)')
     }
 
     function render() {
@@ -281,7 +278,7 @@
             ${bots.map((b) => `
               <button class="bot-pill ${activeBot && b.connectionId === activeBot.connectionId ? 'active' : ''}" data-bot="${esc(b.connectionId)}">
                 <span>@${esc(b.botHandle)}</span>
-                <span class="pill-count">${esc(b.botName)} · ${esc(botScopeCountText(b, allRepos.length))}</span>
+                <span class="pill-count">${esc(b.note ? `${b.botName} · ${b.note}` : b.botName)} · ${esc(botScopeCountText(b, allRepos.length))}</span>
               </button>
             `).join('')}
           </div>`
@@ -373,7 +370,6 @@
               ${activeBot ? `<div class="scope-meta">${esc(sourceHint(activeBot))}</div>` : ''}
             </div>
             ${activeBot ? `<div class="actions">
-              ${activeBot.source === 'console' && activeBot.modalRepos && activeBot.modalRepos.length > 0 ? `<button class="sm" id="btn-reset-bot">${t('恢复弹窗配置', 'Reset to modal')}</button>` : ''}
               <button class="sm" id="btn-listen-all">${t('监听全部', 'Watch all')}</button>
               <button class="primary sm" id="btn-save-repos" ${!dirty ? 'disabled' : ''}>${t(`保存 @${activeBot.botHandle}（${selected.size}）`, `Save @${activeBot.botHandle} (${selected.size})`)}</button>
             </div>` : ''}
@@ -456,15 +452,6 @@
             dirty = false
             savedBanner = t(`已将 @${activeBot.botHandle} 设为监听全部并同步`, `Set @${activeBot.botHandle} to watch all`)
             send({ type: 'saveBotRepos', connectionId: activeBot.connectionId, repos: null })
-          }
-        }
-        const btnResetBot = document.getElementById('btn-reset-bot')
-        if (btnResetBot) {
-          btnResetBot.onclick = () => {
-            draftSet = null
-            dirty = false
-            savedBanner = t(`已恢复 @${activeBot.botHandle} 的渠道弹窗配置`, `Reset @${activeBot.botHandle} to modal repos`)
-            send({ type: 'resetBotRepos', connectionId: activeBot.connectionId })
           }
         }
         const btnSaveRepos = document.getElementById('btn-save-repos')

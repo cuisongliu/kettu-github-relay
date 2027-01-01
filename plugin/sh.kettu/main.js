@@ -1,12 +1,12 @@
 // @ts-check
 
 /**
- * GitHub Relay Bot plugin (v0.6.0):
+ * GitHub Relay Bot plugin (v0.7.0):
  * - Clean install: no `page: true` clutter on the plugin page and zero network calls on load.
  * - Console lives in the sidebar `GitHub` page (`sidebar.page`) and command palette (`open-console`).
  * - Sign in ONCE with GitHub OAuth (zero manual URL/Token).
- * - Per-Bot independent repo selection stored in `bot_repos[connectionId]`, visually switchable
- *   per Bot in the console (or overridden by the channel modal's optional `repos` field).
+ * - Add-channel modal uses a single optional `note` label (Kettu requires >= 1 static field) —
+ *   all cross-org repository selection lives in the sidebar `GitHub` console per Bot.
  * - Preserves Kettu's native **"谁能叫它" (roles)** and **"智能体和模型" (agent & model override)** controls.
  * - All Bots share ONE outbound multiplexed WebSocket to `https://stgxuaxuewyn.sealosbja.site`.
  */
@@ -44,7 +44,7 @@ const MAX_DELIVERY_META = 500
  *
  * @typedef {{
  *   ref: import('../node_modules/@kettuai/plugin-api/index').BotChannelConnectionRef
- *   modalRepos: string[]
+ *   note: string
  *   knowsRoles: boolean
  *   identity: import('../node_modules/@kettuai/plugin-api/index').BotChannelIdentity
  * }} BotEntry
@@ -129,27 +129,9 @@ function splitList(raw) {
     .filter((item) => item.length > 0)
 }
 
-/** @param {string} raw */
-function parseRepoList(raw) {
-  /** @type {string[]} */
-  const out = []
-  /** @type {Set<string>} */
-  const seen = new Set()
-  for (const item of splitList(raw)) {
-    const cleaned = item
-      .replace(/^https?:\/\/github\.com\//i, '')
-      .replace(/\.git$/i, '')
-      .replace(/\/+$/, '')
-    if (!REPO_PATTERN.test(cleaned)) {
-      throw new Error(`Invalid repository "${clip(item, 60)}". Use owner/repo format.`)
-    }
-    const lower = cleaned.toLowerCase()
-    if (!seen.has(lower)) {
-      seen.add(lower)
-      out.push(cleaned)
-    }
-  }
-  return out
+/** @param {unknown} raw */
+function normalizeNote(raw) {
+  return clip(String(raw ?? '').replace(/\s+/g, ' ').trim(), 40)
 }
 
 async function readEventsSetting() {
@@ -230,22 +212,18 @@ async function saveBotRepos(connectionId, repos) {
 }
 
 /**
- * Resolves the effective repo scope for one Bot connection:
- * 1. Explicit console selection saved in `bot_repos[connectionId]` (`null` = all, `[]` = paused, `[...]` = picked).
- * 2. Otherwise the optional `repos` field filled in the Bot's add-channel modal.
- * 3. Otherwise all authorized repositories.
+ * Resolves the effective repo scope for one Bot connection from `bot_repos[connectionId]`:
+ * - `null` or unset => all authorized repositories across all orgs.
+ * - `[]` => paused (0 repositories).
+ * - `[...]` => explicit cross-org selection for this Bot.
  * @param {string} connectionId
- * @param {string[]} modalRepos
- * @returns {{ mode: 'all' | 'list'; repos: string[]; source: 'console' | 'modal' | 'default' }}
+ * @returns {{ mode: 'all' | 'list'; repos: string[]; source: 'console' | 'default' }}
  */
-function resolveEffectiveScope(connectionId, modalRepos) {
+function resolveEffectiveScope(connectionId) {
   if (Object.prototype.hasOwnProperty.call(runtime.botRepos, connectionId)) {
     const saved = runtime.botRepos[connectionId]
     if (saved === null) return { mode: 'all', repos: [], source: 'console' }
     return { mode: 'list', repos: saved, source: 'console' }
-  }
-  if (modalRepos.length > 0) {
-    return { mode: 'list', repos: modalRepos, source: 'modal' }
   }
   return { mode: 'all', repos: [], source: 'default' }
 }
@@ -281,23 +259,25 @@ async function hostKnowsRoles(connectionId) {
  * using the same signed-in GitHub account.
  * @param {StoredAuth} auth
  * @param {string} connectionId
- * @param {string[]} modalRepos
+ * @param {string} note
  * @param {boolean} [isZh]
  */
-function buildIdentity(auth, connectionId, modalRepos, isZh = false) {
-  const scope = resolveEffectiveScope(connectionId, modalRepos)
+function buildIdentity(auth, connectionId, note, isZh = false) {
+  const scope = resolveEffectiveScope(connectionId)
   const scopeLabel = formatScopeLabel(scope, isZh)
   const appPrefix = runtime.appSlug ? `${runtime.appSlug}[bot]` : `@${auth.login}`
+  const parts = [appPrefix, note, scopeLabel].filter(Boolean)
   return {
     id: `relay:${auth.githubId || auth.login}:${connectionId}`,
-    label: clip(`${appPrefix} · ${scopeLabel}`, 120),
+    label: clip(parts.join(' · '), 120),
   }
 }
 
 /** @param {StoredAuth} auth @param {BotEntry} entry @param {boolean} isZh */
 function buildStatusDetail(auth, entry, isZh) {
-  const scope = resolveEffectiveScope(entry.ref.id, entry.modalRepos)
-  return clip(`@${auth.login} · ${formatScopeLabel(scope, isZh)}`, 180)
+  const scope = resolveEffectiveScope(entry.ref.id)
+  const parts = [`@${auth.login}`, entry.note, formatScopeLabel(scope, isZh)].filter(Boolean)
+  return clip(parts.join(' · '), 180)
 }
 
 /** @param {string} hostId */
@@ -378,7 +358,7 @@ async function reportAllStatus(state, detail) {
   const isZh = await isAppZh()
   for (const entry of entries.values()) {
     const entryDetail = auth ? buildStatusDetail(auth, entry, isZh) : detail
-    const entryIdentity = auth ? buildIdentity(auth, entry.ref.id, entry.modalRepos, isZh) : undefined
+    const entryIdentity = auth ? buildIdentity(auth, entry.ref.id, entry.note, isZh) : undefined
     if (entryIdentity) entry.identity = entryIdentity
     await reportEntryStatus(entry.ref.id, state, entryDetail, entryIdentity)
   }
@@ -417,7 +397,7 @@ async function sendHello() {
   /** @type {Array<{ botId: string; handle: string; name: string; repos: string[]; events: string[] }>} */
   const bots = []
   for (const entry of entries.values()) {
-    const scope = resolveEffectiveScope(entry.ref.id, entry.modalRepos)
+    const scope = resolveEffectiveScope(entry.ref.id)
     // Omit paused Bots (0 selected repos) because the server treats `repos: []` as "all authorized".
     if (scope.mode === 'list' && scope.repos.length === 0) continue
     bots.push({
@@ -499,7 +479,7 @@ function matchEntries(delivery) {
   if (!eventOk) return []
 
   const all = [...entries.values()].filter((entry) => {
-    const scope = resolveEffectiveScope(entry.ref.id, entry.modalRepos)
+    const scope = resolveEffectiveScope(entry.ref.id)
     if (scope.mode === 'all') return true
     return scope.repos.some((r) => r.toLowerCase() === wantRepo)
   })
@@ -558,16 +538,16 @@ function formatInboundText(delivery, isZh) {
 async function buildBotSummaries() {
   runtime.botRepos = await readBotReposMap()
   return [...entries.values()].map((entry) => {
-    const scope = resolveEffectiveScope(entry.ref.id, entry.modalRepos)
+    const scope = resolveEffectiveScope(entry.ref.id)
     return {
       connectionId: entry.ref.id,
       botId: entry.ref.botId,
       botName: entry.ref.botName,
       botHandle: entry.ref.botHandle,
+      note: entry.note,
       mode: scope.mode,
       repos: scope.repos,
       source: scope.source,
-      modalRepos: entry.modalRepos,
     }
   })
 }
@@ -941,7 +921,7 @@ kettu.on('botChannel.test', async ({ channel, connection }) => {
       }
     }
     const creds = await kettu.call('bots.credentials', { channel: CHANNEL_ID, connection: connection.id })
-    const modalRepos = parseRepoList(String(creds.repos ?? ''))
+    const note = normalizeNote(creds.note)
     runtime.botRepos = await readBotReposMap()
     const res = await fetchRelayState(auth.token)
     if (!res.ok) {
@@ -958,7 +938,7 @@ kettu.on('botChannel.test', async ({ channel, connection }) => {
       (sum, item) => sum + (Array.isArray(item?.repositories) ? item.repositories.length : 0),
       0,
     )
-    return { ok: true, identity: buildIdentity(auth, connection.id, modalRepos, isZh) }
+    return { ok: true, identity: buildIdentity(auth, connection.id, note, isZh) }
   } catch (err) {
     return { ok: false, error: errorMessage(err) }
   }
@@ -979,11 +959,10 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
     return
   }
 
-  /** @type {string[]} */
-  let modalRepos = []
+  let note = ''
   try {
     const creds = await kettu.call('bots.credentials', { channel: CHANNEL_ID, connection: connection.id })
-    modalRepos = parseRepoList(String(creds.repos ?? ''))
+    note = normalizeNote(creds.note)
   } catch (err) {
     await reportEntryStatus(connection.id, 'error', clip(errorMessage(err), 200))
     return
@@ -1016,9 +995,9 @@ kettu.on('botChannel.start', async ({ channel, connection }) => {
   }
 
   const knowsRoles = await hostKnowsRoles(connection.id)
-  const identity = buildIdentity(auth, connection.id, modalRepos, isZh)
+  const identity = buildIdentity(auth, connection.id, note, isZh)
   /** @type {BotEntry} */
-  const entry = { ref: connection, modalRepos, knowsRoles, identity }
+  const entry = { ref: connection, note, knowsRoles, identity }
   entries.set(connection.id, entry)
   if (connection.botHandle) {
     runtime.hostId = connection.botHandle.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 64)
@@ -1135,21 +1114,7 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
       const entry = entries.get(connectionId)
       const isZh = await isAppZh()
       if (entry && auth && runtime.connected && runtime.socketId) {
-        const identity = buildIdentity(auth, entry.ref.id, entry.modalRepos, isZh)
-        entry.identity = identity
-        await sendHello().catch((err) => console.warn(`hello refresh failed: ${errorMessage(err)}`))
-        await reportEntryStatus(entry.ref.id, 'connected', buildStatusDetail(auth, entry, isZh), identity)
-      }
-    }
-  } else if (action === 'resetBotRepos') {
-    const connectionId = typeof msg.connectionId === 'string' ? msg.connectionId.trim() : ''
-    if (connectionId && entries.has(connectionId)) {
-      await saveBotRepos(connectionId, undefined)
-      const auth = await readStoredAuth()
-      const entry = entries.get(connectionId)
-      const isZh = await isAppZh()
-      if (entry && auth && runtime.connected && runtime.socketId) {
-        const identity = buildIdentity(auth, entry.ref.id, entry.modalRepos, isZh)
+        const identity = buildIdentity(auth, entry.ref.id, entry.note, isZh)
         entry.identity = identity
         await sendHello().catch((err) => console.warn(`hello refresh failed: ${errorMessage(err)}`))
         await reportEntryStatus(entry.ref.id, 'connected', buildStatusDetail(auth, entry, isZh), identity)

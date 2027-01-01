@@ -19,7 +19,8 @@ test('manifest cleanly separates plugin install from console (Plan A)', () => {
   assert.ok(ext.slots.some((s) => s.slot === 'sidebar.page' && s.view === 'status'), 'sidebar.page should open status console')
   assert.ok(ext.actions.some((a) => a.id === 'open-console'), 'open-console action should be declared')
   const connFields = ext.botChannels[0].connection.fields
-  assert.equal(connFields.some((f) => f.type === 'url' || f.type === 'secret'), false, 'zero URL/Token fields in connection modal')
+  assert.equal(connFields.some((f) => f.type === 'url' || f.type === 'secret' || f.key === 'repos'), false, 'zero URL/Token/manual repo fields in connection modal')
+  assert.equal(connFields[0].key, 'note')
 })
 
 test('signed-out console detects OAuth readiness, cancelLogin, and open-console action', async () => {
@@ -44,7 +45,7 @@ test('per-Bot connection mode reuses shared OAuth login without URL/Token fields
 
   const signedIn = loadPlugin(PLUGIN_DIR, {
     storage: AUTH_STORAGE,
-    credentials: { 'conn-plugin': { repos: 'sealos-apps/manta' }, 'conn-bug': { repos: '' } },
+    credentials: { 'conn-plugin': { note: '插件组' }, 'conn-bug': { note: '' } },
     fetch: (req) => {
       assert.equal(req.url, `${RELAY}/v1/state`)
       assert.equal(req.headers.authorization, 'Bearer kgr_test_session')
@@ -53,7 +54,10 @@ test('per-Bot connection mode reuses shared OAuth login without URL/Token fields
         body: JSON.stringify({
           appConfigured: true,
           appSlug: 'kettu-bot-for-github',
-          installations: [{ installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta', 'sealos-apps/other'] }],
+          installations: [
+            { installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta', 'sealos-apps/other'] },
+            { installationId: 200000001, accountLogin: 'cuisongliu', repositories: ['cuisongliu/kettu-github-relay'] },
+          ],
         }),
       }
     },
@@ -63,23 +67,26 @@ test('per-Bot connection mode reuses shared OAuth login without URL/Token fields
   assert.equal(r1.ok, true)
   assert.equal(r2.ok, true)
   assert.notEqual(r1.identity.id, r2.identity.id)
-  assert.match(r1.identity.label, /sealos-apps\/manta/)
+  assert.match(r1.identity.label, /插件组/)
 })
 
-test('different Bots select and receive repositories independently over one shared WS', async () => {
+test('different Bots select cross-org repositories independently over one shared WS', async () => {
   let socketId = ''
   const plugin = loadPlugin(PLUGIN_DIR, {
     storage: AUTH_STORAGE,
     credentials: {
-      'conn-plugin': { repos: '' },
-      'conn-bug': { repos: 'sealos-apps/other' },
+      'conn-plugin': { note: '跨组织' },
+      'conn-bug': { note: '' },
     },
     fetch: () => ({
       status: 200,
       body: JSON.stringify({
         appConfigured: true,
         appSlug: 'kettu-bot-for-github',
-        installations: [{ installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta', 'sealos-apps/other'] }],
+        installations: [
+          { installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta', 'sealos-apps/other'] },
+          { installationId: 200000001, accountLogin: 'cuisongliu', repositories: ['cuisongliu/kettu-github-relay'] },
+        ],
       }),
     }),
     wsOpen: (socket) => {
@@ -92,17 +99,24 @@ test('different Bots select and receive repositories independently over one shar
   await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_BUG })
   await plugin.emit('network.ws.open', { id: socketId })
 
-  // Save @plugin to ONLY sealos-apps/manta; @bug remains on modal repos sealos-apps/other.
+  // Save @plugin across two different orgs; save @bug to sealos-apps/other only.
   await plugin.emit('ui.message', {
     view: 'status',
     frame: 'f1',
     params: {},
     locale: 'zh-CN',
-    message: { type: 'saveBotRepos', connectionId: 'conn-plugin', repos: ['sealos-apps/manta'] },
+    message: { type: 'saveBotRepos', connectionId: 'conn-plugin', repos: ['sealos-apps/manta', 'cuisongliu/kettu-github-relay'] },
+  })
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: { type: 'saveBotRepos', connectionId: 'conn-bug', repos: ['sealos-apps/other'] },
   })
   const hello1 = JSON.parse(plugin.wsSent.filter((f) => JSON.parse(f.data).type === 'hello').at(-1).data)
   assert.equal(hello1.bots.length, 2)
-  assert.deepEqual(hello1.bots.find((b) => b.handle === 'plugin').repos, ['sealos-apps/manta'])
+  assert.deepEqual(hello1.bots.find((b) => b.handle === 'plugin').repos, ['sealos-apps/manta', 'cuisongliu/kettu-github-relay'])
   assert.deepEqual(hello1.bots.find((b) => b.handle === 'bug').repos, ['sealos-apps/other'])
 
   const base = {
@@ -124,12 +138,12 @@ test('different Bots select and receive repositories independently over one shar
     createdAt: '2027-01-01T00:00:00Z',
   }
 
-  // Delivery for manta goes ONLY to @plugin
+  // Delivery for cuisongliu/kettu-github-relay goes ONLY to @plugin
   await plugin.emit('network.ws.message', {
     id: socketId,
-    data: JSON.stringify({ ...base, deliveryId: 'd-manta', repo: 'sealos-apps/manta', url: 'https://github.com/sealos-apps/manta/issues/12' }),
+    data: JSON.stringify({ ...base, deliveryId: 'd-cross', installationId: 200000001, repo: 'cuisongliu/kettu-github-relay', url: 'https://github.com/cuisongliu/kettu-github-relay/issues/12' }),
   })
-  // Delivery for other goes ONLY to @bug
+  // Delivery for sealos-apps/other goes ONLY to @bug
   await plugin.emit('network.ws.message', {
     id: socketId,
     data: JSON.stringify({ ...base, deliveryId: 'd-other', repo: 'sealos-apps/other', url: 'https://github.com/sealos-apps/other/issues/12' }),
@@ -156,18 +170,6 @@ test('different Bots select and receive repositories independently over one shar
   })
   assert.equal(plugin.inbounds.length, 2)
 
-  // Reset @bug back to its modal repos (sealos-apps/other)
-  await plugin.emit('ui.message', {
-    view: 'status',
-    frame: 'f1',
-    params: {},
-    locale: 'zh-CN',
-    message: { type: 'resetBotRepos', connectionId: 'conn-bug' },
-  })
-  const hello3 = JSON.parse(plugin.wsSent.filter((f) => JSON.parse(f.data).type === 'hello').at(-1).data)
-  assert.equal(hello3.bots.length, 2)
-  assert.deepEqual(hello3.bots.find((b) => b.handle === 'bug').repos, ['sealos-apps/other'])
-
   // Eyes reaction reply works
   await plugin.emit('botChannel.reply', {
     channel: 'github',
@@ -175,20 +177,21 @@ test('different Bots select and receive repositories independently over one shar
     botId: 'bot-plugin',
     botName: '你来写插件',
     botHandle: 'plugin',
-    chatId: 'sealos-apps/manta',
-    threadId: 'sealos-apps/manta#12',
+    chatId: 'cuisongliu/kettu-github-relay',
+    threadId: 'cuisongliu/kettu-github-relay#12',
     messageId: 'issue:12',
-    deliveryId: 'd-manta',
+    deliveryId: 'd-cross',
     replyMode: 'summary',
     payload: { status: 'accepted', body: '' },
   })
   assert.equal(JSON.parse(plugin.wsSent.at(-1).data).reaction, 'eyes')
 
-  // Verify channelStatus reports per-Bot scope
+  // Verify channelStatus reports per-Bot scope + note
   const latestPluginStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-plugin' && s.state === 'connected')
   const latestBugStatus = [...plugin.channelStatuses].reverse().find((s) => s.connection === 'conn-bug' && s.state === 'connected')
+  assert.match(latestPluginStatus.identity.label, /跨组织/)
   assert.match(latestPluginStatus.identity.label, /sealos-apps\/manta/)
-  assert.match(latestBugStatus.identity.label, /sealos-apps\/other/)
+  assert.match(latestBugStatus.identity.label, /已暂停|paused/i)
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-plugin' })
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
