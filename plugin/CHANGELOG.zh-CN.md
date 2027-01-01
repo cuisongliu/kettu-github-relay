@@ -1,5 +1,9 @@
 # 更新日志
 
+## 0.7.6 - 2027-01-01
+
+- 重新发布以恢复市场详情页自定义场景截图（overview.png）。
+
 ## 0.7.5 - 2027-01-01
 
 - 在 `plugin/plugin.json` 补齐 `locales["zh-CN"].about` 与 `locales["en"].about` 完整中英文简介说明，符合 Kettu 官方 Marketplace 详情页元数据规范（未发布到市场）。

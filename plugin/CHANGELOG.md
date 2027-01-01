@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.6 - 2027-01-01
+
+- Re-publish to restore the Marketplace overview screenshot (overview.png).
+
 ## 0.7.5 - 2027-01-01
 
 - Added localized `locales["zh-CN"].about` and `locales["en"].about` full descriptions to `plugin/plugin.json` per Kettu Marketplace metadata specification (not published to Marketplace).
