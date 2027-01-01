@@ -38,6 +38,15 @@ test('manifest cleanly separates plugin install from console (Plan A)', () => {
   const ciFailuresSetting = ext.settings.find((s) => s.key === 'ciFailuresOnly')
   assert.equal(ciFailuresSetting.type, 'boolean')
   assert.equal(ciFailuresSetting.default, false)
+  const issueActionsSetting = ext.settings.find((s) => s.key === 'issueActions')
+  assert.equal(issueActionsSetting.type, 'multiselect')
+  assert.deepEqual(issueActionsSetting.default, ['opened', 'reopened', 'labeled'])
+  const prActionsSetting = ext.settings.find((s) => s.key === 'prActions')
+  assert.equal(prActionsSetting.type, 'multiselect')
+  assert.deepEqual(prActionsSetting.default, ['opened', 'reopened', 'ready_for_review', 'synchronize', 'closed'])
+  const dedupSetting = ext.settings.find((s) => s.key === 'eventDedupSeconds')
+  assert.equal(dedupSetting.type, 'number')
+  assert.equal(dedupSetting.default, 30)
   assert.equal(ext.settings.some((s) => s.key === 'requireTrigger'), false, 'requireTrigger moved out of plugin Settings into sidebar console')
   assert.doesNotMatch(connFields[0].description['zh-CN'], /\{\{handle\}\}/, 'modal description must not leak literal {{handle}}')
 })
@@ -660,14 +669,14 @@ test('per-Bot label filter supports multiple labels with OR and AND modes', asyn
   // Only `bug` -> fails AND for conn-bug and fails OR for conn-plugin
   await plugin.emit('network.ws.message', {
     id: socketId,
-    data: JSON.stringify({ ...base, deliveryId: 'l-1', labels: ['bug'] }),
+    data: JSON.stringify({ ...base, number: 50, deliveryId: 'l-1', labels: ['bug'] }),
   })
   assert.equal(plugin.inbounds.length, 0)
 
   // `BUG` + `p0` (case-insensitive) -> hits conn-bug only
   await plugin.emit('network.ws.message', {
     id: socketId,
-    data: JSON.stringify({ ...base, deliveryId: 'l-2', labels: ['BUG', 'p0'] }),
+    data: JSON.stringify({ ...base, number: 51, deliveryId: 'l-2', labels: ['BUG', 'p0'] }),
   })
   assert.equal(plugin.inbounds.length, 1)
   assert.equal(plugin.inbounds[0].connection, 'conn-bug')
@@ -675,7 +684,7 @@ test('per-Bot label filter supports multiple labels with OR and AND modes', asyn
   // `docs` -> hits conn-plugin only
   await plugin.emit('network.ws.message', {
     id: socketId,
-    data: JSON.stringify({ ...base, deliveryId: 'l-3', labels: ['docs'] }),
+    data: JSON.stringify({ ...base, number: 52, deliveryId: 'l-3', labels: ['docs'] }),
   })
   assert.equal(plugin.inbounds.length, 2)
   assert.equal(plugin.inbounds[1].connection, 'conn-plugin')
@@ -690,7 +699,7 @@ test('per-Bot label filter supports multiple labels with OR and AND modes', asyn
   })
   await plugin.emit('network.ws.message', {
     id: socketId,
-    data: JSON.stringify({ ...base, deliveryId: 'l-4', labels: ['chore'] }),
+    data: JSON.stringify({ ...base, number: 53, deliveryId: 'l-4', labels: ['chore'] }),
   })
   assert.equal(plugin.inbounds.length, 3)
   assert.equal(plugin.inbounds[2].connection, 'conn-bug')
@@ -1167,4 +1176,151 @@ test('beginOAuthLogin and openUrl strictly enforce trusted HTTPS origins and pat
   assert.equal(plugin.opened.at(-1).url, `${RELAY}/`)
 
   await plugin.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'cancelLogin' } })
+})
+
+test('event action filters, addedLabel precision, and persisted dedup prevent duplicate issue/PR replies', async () => {
+  let socketId = ''
+  const plugin = loadPlugin(PLUGIN_DIR, {
+    storage: AUTH_STORAGE,
+    credentials: { 'conn-bug': { trigger: '/bug' } },
+    botsList: () => ({
+      bots: [{ id: 'bot-bug', handle: 'bug', name: '你来找Bug', paused: false, isDefault: true, replyMode: 'summary', scope: [] }],
+      defaultBotId: 'bot-bug',
+      roles: true,
+    }),
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        ok: true,
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 1, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketId = socket.id
+    },
+  })
+
+  await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_BUG })
+  await plugin.emit('network.ws.open', { id: socketId })
+
+  const base = {
+    type: 'delivery',
+    installationId: 1,
+    repo: 'sealos-apps/manta',
+    number: 125,
+    title: 'Bug report',
+    state: 'open',
+    labels: ['bug'],
+    commentId: null,
+    authorId: '4150905',
+    authorLogin: 'cuisongliu',
+    authorRole: 'owner',
+    fromBot: false,
+    mentionHandle: null,
+    summary: 'Something broke',
+    url: 'https://github.com/sealos-apps/manta/issues/125',
+    createdAt: '2027-01-01T00:00:00Z',
+  }
+
+  // Simulate manta#125 burst: status_changed + opened + 3x labeled -> ONLY 1 inbound!
+  for (const [deliveryId, event, action, addedLabel] of [
+    ['b-1', 'issues', 'status_changed', undefined],
+    ['b-2', 'issues', 'opened', undefined],
+    ['b-3', 'issues', 'labeled', 'bug'],
+    ['b-4', 'issues', 'labeled', 'ui'],
+    ['b-5', 'issues', 'labeled', 'p1'],
+  ]) {
+    await plugin.emit('network.ws.message', {
+      id: socketId,
+      data: JSON.stringify({ ...base, deliveryId, event, action, ...(addedLabel ? { addedLabel } : {}) }),
+    })
+  }
+  assert.deepEqual(
+    plugin.inbounds.map((m) => m.deliveryId),
+    ['b-2'],
+    'status_changed dropped and burst labeled events deduped to a single opened trigger',
+  )
+  assert.ok(
+    plugin.logs.some((l) => l.level === 'info' && /Skipped issues\.status_changed sealos-apps\/manta#125/.test(l.text)),
+    'status_changed should log info Skipped',
+  )
+  assert.ok(
+    plugin.logs.some((l) => l.level === 'info' && /deduped within 30s window/.test(l.text)),
+    'deduped event should log info Skipped with window reason',
+  )
+
+  // Real human comment inside 30s window MUST still pass through
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({ ...base, deliveryId: 'b-comment', event: 'issue_comment', action: 'created', commentId: 77, summary: '/bug extra log' }),
+  })
+  assert.deepEqual(plugin.inbounds.map((m) => m.deliveryId), ['b-2', 'b-comment'])
+
+  // Persisted dedup survives a plugin reload (no botChannel.start)
+  const savedDedup = plugin.storage.get('event_dedup_state')
+  assert.ok(savedDedup?.['conn-bug:sealos-apps/manta#125'], 'event_dedup_state must be persisted in storage')
+
+  let socketId2 = ''
+  const reloaded = loadPlugin(PLUGIN_DIR, {
+    storage: Object.fromEntries(plugin.storage.entries()),
+    credentials: { 'conn-bug': { trigger: '/bug' } },
+    botsList: () => ({
+      bots: [{ id: 'bot-bug', handle: 'bug', name: '你来找Bug', paused: false, isDefault: true, replyMode: 'summary', scope: [] }],
+      defaultBotId: 'bot-bug',
+      roles: true,
+    }),
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        ok: true,
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 1, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketId2 = socket.id
+    },
+  })
+  await reloaded.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'load' } })
+  await reloaded.emit('network.ws.open', { id: socketId2 })
+
+  // Same issue within 30s after reload is still deduped
+  await reloaded.emit('network.ws.message', {
+    id: socketId2,
+    data: JSON.stringify({ ...base, deliveryId: 'b-after-reload', event: 'issues', action: 'labeled', addedLabel: 'bug' }),
+  })
+  assert.equal(reloaded.inbounds.length, 0, 'dedup state persisted across reload must block immediate repeat')
+
+  // addedLabel precision on a fresh issue (#200) with labelFilter=['bug'] (OR)
+  await reloaded.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: { type: 'saveBotLabels', connectionId: 'conn-bug', labels: ['bug'], mode: 'or' },
+  })
+  await reloaded.emit('network.ws.message', {
+    id: socketId2,
+    data: JSON.stringify({ ...base, number: 200, deliveryId: 'l-unrelated', event: 'issues', action: 'labeled', labels: ['bug', 'ui'], addedLabel: 'ui' }),
+  })
+  assert.equal(reloaded.inbounds.length, 0, 'adding unrelated label "ui" must not wake bug Bot even if "bug" is already on the issue')
+  await reloaded.emit('network.ws.message', {
+    id: socketId2,
+    data: JSON.stringify({ ...base, number: 200, deliveryId: 'l-target', event: 'issues', action: 'labeled', labels: ['bug', 'ui'], addedLabel: 'bug' }),
+  })
+  assert.deepEqual(reloaded.inbounds.map((m) => m.deliveryId), ['l-target'])
+
+  // Setting eventDedupSeconds = 0 disables debounce live
+  reloaded.setSetting('eventDedupSeconds', 0)
+  await reloaded.emit('settings.changed', { key: 'eventDedupSeconds' })
+  await reloaded.emit('network.ws.message', {
+    id: socketId2,
+    data: JSON.stringify({ ...base, number: 200, deliveryId: 'l-target-2', event: 'issues', action: 'labeled', labels: ['bug'], addedLabel: 'bug' }),
+  })
+  assert.deepEqual(reloaded.inbounds.map((m) => m.deliveryId), ['l-target', 'l-target-2'])
+
+  await reloaded.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
 })

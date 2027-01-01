@@ -24,6 +24,7 @@
   - `bot_repos` / `bot_triggers` / `bot_command_rules` / `bot_label_filters` / `bot_require_trigger`：按 Bot 维度的仓库、多指令与提示词、多标签筛选（或/且）及触发策略。
   - `default_require_trigger` / `accepted_reaction` / `done_reaction`：控制台全局默认开关与接单/完成表情。
   - `delivery_meta`：最近路由的投递元数据（上限 200 条，供跨重载完成在途回复；被主动过滤的事件不落盘）。
+  - `event_dedup_state`：同单据短窗防抖时间戳（上限 200 条，过期自动淘汰；跨重载防止重复触发）。
 - **新增状态 3 件套**：
   1. 明确 `storage` 键名、数据结构、条数上限与失效清理策略；
   2. 接入 `ensureRestored()`（或在对应事件入口按需懒加载），确保不重启 Bot 开关也能无感恢复；

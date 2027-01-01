@@ -1,5 +1,12 @@
 # 更新日志
 
+## Unreleased
+
+- **根治提单/关单重复回复（三层防重，零新增权限）**：
+  - 新增 `issueActions`（默认 `opened` / `reopened` / `labeled`，过滤 `status_changed` 等噪音）与 `prActions`（默认 `opened` / `reopened` / `ready_for_review` / `synchronize` / `closed`）插件多选设置，拦截均输出清晰 `info: Skipped ...` 日志。
+  - 新增可配置的 **`eventDedupSeconds`（同单据防抖时长，默认 `30` 秒，范围 `0–300`，实时生效）**，状态持久化至 `storage`（`event_dedup_state`，上限 200 条，跨重载/升级有效）；同一 Issue/PR 连发的元数据事件只触发 1 次，人工新评论（`issue_comment`）不受影响。
+  - 服务端 `protocol.mjs` 在 `issues.labeled` / `pull_request.labeled` 透传 `addedLabel`，插件端配置标签过滤时仅在**新贴上目标标签**时触发，贴无关标签不再误唤醒。
+
 ## 0.8.12 - 2027-01-01
 
 - **安全校验加固（复审修复）**：`beginOAuthLogin()` 的 `data.authorizeUrl` 严格限制为 `https://github.com/login/oauth/authorize`（纯 JS 正则校验，不依赖沙箱缺失的 `URL` 对象，拒绝 `http:`、userinfo、`@`、自定义端口、反斜杠、`..` 与伪造后缀域名）；`openUrl` 同步收紧为仅允许 `https://github.com/` 或当前中转服务 HTTPS 域名。
