@@ -1,5 +1,9 @@
 # 更新日志
 
+## Unreleased
+
+- **事件与防抖双向级联**：取消勾选父级监听事件（`CI 检查` / `Actions 运行` / `Issue 动态` / `PR`）时自动隐藏并清空对应子触发时机与防抖项；重新勾选自动预填默认值；把某类子动作全取消也会反向取消对应父级事件；顶部摘要仅展示已启用的分组（如仅选评论时只显示 `2 类事件`）。
+
 ## 0.8.14 - 2027-01-02
 
 - **`/cc` / `/uncc` 支持 PR `reviewer`（仅 PR 有效）**：服务端新增 `addAppReviewers` / `removeAppReviewers`（`POST`/`DELETE /repos/{repo}/pulls/{number}/requested_reviewers`）；插件新增 **`请求审查`（`review`）** 与 **`取消审查`（`unreview`）** 动作，并将预设里的 `/cc`、`/uncc` 从 `assign` 拆出独立管理。在 Issue 上误用 `/cc` 时不退回指派，直接回复提示「仅 PR 支持请求/取消审查」。
