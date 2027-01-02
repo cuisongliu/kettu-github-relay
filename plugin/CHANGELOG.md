@@ -1,29 +1,17 @@
 # 更新日志
 
-## Unreleased
+## 0.8.13 - 2027-01-02
 
-- **支持按指令限制 `other` 角色用户名白名单（`allowedUsers`）**：勾选 `other` 后，行内弹出可选输入框（如 `alice, bob`，自动去掉 `@`、忽略大小写、留空则不限），同时作用于普通触发指令与加标签/指派写操作规则。
-- **清理残留 `settings.get` 调用日志**：移除 `main.js` 中 6 处已废弃的 `settings.get` 读取与 `settings.changed` 监听（设置已全量迁入按 Bot 的 `storage`），彻底消除重载时的 `Host call "settings.get" failed` 报错日志。
-
-- **支持 Prow 风格标签前缀（`labelPrefix`，零服务端变更）**：加/去标签规则新增可选 `labelPrefix` 字段（自动补全末尾 `/` 并防重，如 `/kind bug` → `kind/bug`、`/kind kind/bug` 不重复拼接）；一键写入新增 **「Prow 标签规范」** 模板（`kind/`、`priority/`、`area/` 加/去标签规则），与无前缀 `/label` / `/tag` / `/标签` 并存互不覆盖。
-
-- **修复「只在写了指令时触发」无法保存 Bug**：`btnSaveTrig` 在读取 `reqTriggerDraft` 前误将其清空为 `null`，导致始终保存为 `false`；现已改为先捕获 `nextReqTrigger` 再清空草稿并补齐回归单测。
-- **全部事件与防抖设置下沉至每个 Bot（插件设置页彻底清空）**：移除 `plugin.json` 中最后 6 项全局设置（`events` / `ciActions` / `ciFailuresOnly` / `issueActions` / `prActions` / `eventDedupSeconds`），在每个 Bot 卡片内新增折叠式 **「事件与防抖」** 面板，独立持久化至 `storage`（`bot_event_settings`，跨重载自动恢复）并按 Bot 通过 `hello.bots[i].events` 实时同步中转服务。
-- **写指令改为一键写入上方 Bot 指令列表（取消内置与独立卡片）**：移除底部独立的「快捷写指令与角色权限」卡片，改为在每个 Bot 的「指令」框内提供一键写入模板（`GitHub 常用全套` / `精简英文` / `仅中文快捷`），直接作为可编辑规则插入当前 Bot 列表；每条规则支持动作类型（`普通触发` / `指派` / `取消指派` / `加标签` / `去标签`）、限定仓库与独立角色勾选（`owner` / `maintainer` / `other`），未配置时不再内置拦截评论。
-- **移除顶部「默认只在写了指令时触发」全局勾选框**：状态栏底部仅保留接单/完成表情下拉，减少心智负担。
-
-- **快捷写指令与每指令独立角色迁入侧栏控制台（含一键预设）**：
-  - 移除插件「设置」页中的 5 个裸输入框（`issueOpsAllowedRoles` / `*Commands`），统一迁入左侧栏 **「GitHub」控制台 › 快捷写指令与角色权限** 卡片，持久化至 `storage`（`issue_ops_config`，兼容旧配置自动迁移）。
-  - 提供 **一键配置预设**（`GitHub 常用全套` / `精简英文` / `仅中文快捷`），默认内置丰富 GitHub 常用指令（`/assign`、`/cc`、`/owner`、`/unassign`、`/uncc`、`/label`、`/tag`、`/kind`、`/priority`、`/area`、`/unlabel`、`/remove-label` 及中文快捷指令），并支持 `/assign me` 自动指派自己。
-  - **每条指令独立勾选可用角色**（`owner` / `maintainer` / `other`），例如可放行路人打标签而仍限制指派/去标签仅维护者可用。
-- **评论支持指派 / 取消指派 / 加标签 / 去标签 + 单评论多指令共存（零新增权限）**：
-  - 服务端新增 `addAppAssignees` / `removeAppAssignees` / `addAppLabels` / `removeAppLabels`（去标签 `404` 幂等成功）与 `issue_ops` WebSocket 消息（严格校验仓库权限）；`protocol.mjs` 在 `assigned` / `unassigned` 透传 `assignee`，在 `unlabeled` 透传 `removedLabel`。
-  - 插件支持单行/多行混写自定义指派/去指派/加标签/去标签指令（默认 `/assign`、`/unassign`、`/label`、`/unlabel`，可在插件设置配置 `assignCommands` / `unassignCommands` / `labelCommands` / `unlabelCommands` 多别名，含中文指令；支持引号标签与逗号/空格分隔），忽略代码块与 URL，允许执行的角色读配置 **`issueOpsAllowedRoles`**（默认 `["owner", "maintainer"]`，实时生效），完成后自动发送简短回执（纯写操作不误唤醒 Bot）。
-  - 单条评论支持同时命中多个 Bot 与同一 Bot 的多条规则（合并全部命中指令的提示词一起透传）。
-- **根治提单/关单重复回复（三层防重，零新增权限）**：
-  - 新增 `issueActions`（默认 `opened` / `reopened` / `labeled`，过滤 `status_changed` 等噪音）与 `prActions`（默认 `opened` / `reopened` / `ready_for_review` / `synchronize` / `closed`）插件多选设置，拦截均输出清晰 `info: Skipped ...` 日志。
-  - 新增可配置的 **`eventDedupSeconds`（同单据防抖时长，默认 `30` 秒，范围 `0–300`，实时生效）**，状态持久化至 `storage`（`event_dedup_state`，上限 200 条，跨重载/升级有效）；同一 Issue/PR 连发的元数据事件只触发 1 次，人工新评论（`issue_comment`）不受影响。
-  - 服务端 `protocol.mjs` 在 `issues.labeled` / `pull_request.labeled` 透传 `addedLabel`，插件端配置标签过滤时仅在**新贴上目标标签**时触发，贴无关标签不再误唤醒。
+- **全量配置下沉至每个 Bot（插件「设置」页彻底清空，零新增权限）**：
+  - 移除 `plugin.json` 中全部全局设置，在每个 Bot 卡片内新增折叠式 **「事件与防抖」** 面板（7 类事件、`ciActions`、`ciFailuresOnly`、`issueActions`、`prActions`、`eventDedupSeconds`），持久化于 `storage`（`bot_event_settings`，跨重载自动恢复）并按 Bot 通过 `hello.bots[i].events` 实时同步中转服务。
+  - 移除顶栏「默认只在写了指令时触发」全局勾选框，仅保留接单/完成表情下拉。
+  - 移除 `main.js` 中 6 处废弃 `settings.get` 读取与 `settings.changed` 监听，消除重载时的 `Host call "settings.get" failed` 日志。
+- **评论写指令（指派 / 取消指派 / 加标签 / 去标签）与一键模板**：
+  - 服务端新增 `addAppAssignees` / `removeAppAssignees` / `addAppLabels` / `removeAppLabels`（去标签 `404` 幂等）与 `issue_ops` WS 消息；支持单评论多指令共存、`/assign me` 快捷指派、合并同 Bot 多条规则提示词，纯写操作不误唤醒 Bot。
+  - 在每个 Bot 的「指令」框内提供 **一键写入指令** 按钮（`GitHub 常用全套` / `精简英文` / `仅中文快捷` / `Prow 标签规范`），直接插入可编辑规则行（不硬编码内置拦截）；每条规则支持动作类型、限定仓库、独立角色（`owner` / `maintainer` / `other`）与 **`other` 角色用户名白名单（`allowedUsers`）**。
+- **支持 Prow 风格标签前缀（`labelPrefix`）**：加/去标签规则支持可选前缀（自动补全末尾 `/` 并防重拼，如 `/kind bug` → `kind/bug`）；`Prow 标签规范` 模板含 `kind/`、`priority/`、`area/`，与无前缀 `/label` 并存互不覆盖。
+- **根治提单/关单重复回复（三层防重）**：支持按 Bot 配置 `issueActions` / `prActions` 与持久化防抖窗口 **`eventDedupSeconds`（默认 30s，0 关闭，人工新评论不受影响）**；`labeled` 事件仅在新贴上目标标签时触发。
+- **修复「只在写了指令时触发」无法保存 Bug**：修复 `btnSaveTrig` 先清空 `reqTriggerDraft` 再读取导致始终保存为 `false` 的问题。
 
 ## 0.8.12 - 2027-01-01
 
