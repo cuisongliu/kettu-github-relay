@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **修复事件子动作无法全取消保存 Bug**：保存 `ciActions: []` / `issueActions: []` / `prActions: []` 时，`normalizeEventNameList` 与前端 `ensureEventSettingsDraft` 此前会误回填为默认值（如 `CI: 1`），且过滤函数将空数组视为“全部放行”。现已如实持久化并拦截空列表（顶部摘要显示 `CI: 关`）。
+
 - **修复跨设备远程打开 GitHub 登录 / 授权链接报错**：捕获 `system.open` 在远端设备被拦截的异常（`The user is on another device, and this would open on the computer`），改为在控制台展示 **「打开授权链接」/「复制授权链接」** 与只读链接框并保持轮询；登录成功/取消/过期立即清空临时链接。「管理授权」按钮被远端拦截时同步提供可复制链接条。
 
 ## 0.8.13 - 2027-01-02

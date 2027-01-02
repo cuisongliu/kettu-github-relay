@@ -803,10 +803,10 @@
       const src = (bot && bot.eventSettings) || {}
       eventSettingsDraft = {
         events: Array.isArray(src.events) && src.events.length > 0 ? [...src.events] : [...DEFAULT_EVENT_SETTINGS.events],
-        ciActions: Array.isArray(src.ciActions) && src.ciActions.length > 0 ? [...src.ciActions] : [...DEFAULT_EVENT_SETTINGS.ciActions],
+        ciActions: Array.isArray(src.ciActions) ? [...src.ciActions] : [...DEFAULT_EVENT_SETTINGS.ciActions],
         ciFailuresOnly: src.ciFailuresOnly === true,
-        issueActions: Array.isArray(src.issueActions) && src.issueActions.length > 0 ? [...src.issueActions] : [...DEFAULT_EVENT_SETTINGS.issueActions],
-        prActions: Array.isArray(src.prActions) && src.prActions.length > 0 ? [...src.prActions] : [...DEFAULT_EVENT_SETTINGS.prActions],
+        issueActions: Array.isArray(src.issueActions) ? [...src.issueActions] : [...DEFAULT_EVENT_SETTINGS.issueActions],
+        prActions: Array.isArray(src.prActions) ? [...src.prActions] : [...DEFAULT_EVENT_SETTINGS.prActions],
         eventDedupSeconds: Number.isFinite(Number(src.eventDedupSeconds)) ? Number(src.eventDedupSeconds) : DEFAULT_EVENT_SETTINGS.eventDedupSeconds,
       }
       return eventSettingsDraft
@@ -1064,13 +1064,19 @@
             return `<label class="event-chip"><input type="checkbox" data-ev-field="${field}" value="${opt.value}" ${checked} /><span>${t(opt.zh, opt.en)}</span></label>`
           })
           .join('')
+      const hasCiEvent = evDraft.events.includes('check_run') || evDraft.events.includes('workflow_run')
+      const ciBadgeText = !hasCiEvent || evDraft.ciActions.length === 0
+        ? t('CI: 关', 'CI: Off')
+        : evDraft.ciFailuresOnly
+          ? t('CI 仅失败', 'CI failures only')
+          : t(`CI: ${evDraft.ciActions.length}`, `CI: ${evDraft.ciActions.length}`)
       const eventBoxHtml = activeBot
         ? `<div class="event-box">
             <div class="event-head">
               <div class="event-summary">
                 <span class="trigger-label">${t('事件与防抖', 'Events & debounce')}</span>
                 <span class="label-chip">${t(`${evDraft.events.length} 类事件`, `${evDraft.events.length} events`)}</span>
-                <span class="label-chip">${evDraft.ciFailuresOnly ? t('CI 仅失败', 'CI failures only') : t(`CI: ${evDraft.ciActions.length}`, `CI: ${evDraft.ciActions.length}`)}</span>
+                <span class="label-chip">${ciBadgeText}</span>
                 <span class="label-chip">${t(`防抖 ${evDraft.eventDedupSeconds}s`, `Dedup ${evDraft.eventDedupSeconds}s`)}</span>
                 ${eventSettingsBanner ? `<span class="saved-note">${esc(eventSettingsBanner)}</span>` : `<span class="trigger-hint">${hasEventOverride ? t('已单独保存', 'Custom') : t('默认配置', 'Default')}</span>`}
               </div>

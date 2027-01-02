@@ -439,13 +439,14 @@ async function readEventFilterSettings() {
   await readIssueOpsConfig()
 }
 
-/** @param {unknown} raw @param {string[]} fallback @returns {string[]} */
-function normalizeEventNameList(raw, fallback) {
+/** @param {unknown} raw @param {string[]} fallback @param {boolean} [allowEmpty] @returns {string[]} */
+function normalizeEventNameList(raw, fallback, allowEmpty = false) {
   const items = Array.isArray(raw) ? raw.map((v) => String(v)) : splitList(String(raw ?? ''))
   const parsed = items
     .map((e) => e.trim().toLowerCase())
     .filter((e) => /^[a-z0-9_]+$/.test(e))
-  return parsed.length > 0 ? [...new Set(parsed)] : [...fallback]
+  if (parsed.length > 0) return [...new Set(parsed)]
+  return allowEmpty && Array.isArray(raw) ? [] : [...fallback]
 }
 
 /** @returns {BotEventSettings} */
@@ -471,11 +472,11 @@ function normalizeBotEventSettings(raw, fallback = getGlobalDefaultEventSettings
       : fallback.eventDedupSeconds
   }
   return {
-    events: obj.events !== undefined ? normalizeEventNameList(obj.events, fallback.events) : [...fallback.events],
-    ciActions: obj.ciActions !== undefined ? normalizeEventNameList(obj.ciActions, fallback.ciActions) : [...fallback.ciActions],
+    events: obj.events !== undefined ? normalizeEventNameList(obj.events, fallback.events, false) : [...fallback.events],
+    ciActions: obj.ciActions !== undefined ? normalizeEventNameList(obj.ciActions, fallback.ciActions, true) : [...fallback.ciActions],
     ciFailuresOnly: typeof obj.ciFailuresOnly === 'boolean' ? obj.ciFailuresOnly : fallback.ciFailuresOnly === true,
-    issueActions: obj.issueActions !== undefined ? normalizeEventNameList(obj.issueActions, fallback.issueActions) : [...fallback.issueActions],
-    prActions: obj.prActions !== undefined ? normalizeEventNameList(obj.prActions, fallback.prActions) : [...fallback.prActions],
+    issueActions: obj.issueActions !== undefined ? normalizeEventNameList(obj.issueActions, fallback.issueActions, true) : [...fallback.issueActions],
+    prActions: obj.prActions !== undefined ? normalizeEventNameList(obj.prActions, fallback.prActions, true) : [...fallback.prActions],
     eventDedupSeconds: dedupSeconds,
   }
 }
@@ -528,7 +529,7 @@ function getEventSkipReason(delivery, cfg = getGlobalDefaultEventSettings()) {
     return `event "${ev}" not in events [${cfg.events.join(', ')}]`
   }
   if (CI_EVENTS.has(ev)) {
-    if (cfg.ciActions.length > 0 && !cfg.ciActions.includes(action)) {
+    if (!cfg.ciActions.includes(action)) {
       return `CI action "${action}" not in ciActions [${cfg.ciActions.join(', ')}]`
     }
     if (cfg.ciFailuresOnly) {
@@ -538,10 +539,10 @@ function getEventSkipReason(delivery, cfg = getGlobalDefaultEventSettings()) {
     }
     return null
   }
-  if (ev === 'issues' && cfg.issueActions.length > 0 && !cfg.issueActions.includes(action)) {
+  if (ev === 'issues' && !cfg.issueActions.includes(action)) {
     return `issue action "${action}" not in issueActions [${cfg.issueActions.join(', ')}]`
   }
-  if (ev === 'pull_request' && cfg.prActions.length > 0 && !cfg.prActions.includes(action)) {
+  if (ev === 'pull_request' && !cfg.prActions.includes(action)) {
     return `PR action "${action}" not in prActions [${cfg.prActions.join(', ')}]`
   }
   return null

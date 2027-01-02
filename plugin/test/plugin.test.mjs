@@ -1919,3 +1919,129 @@ test('remote-device system.open rejection surfaces copyable OAuth and openUrl fa
     globalThis.setTimeout = origSetTimeout
   }
 })
+
+test('saving empty ciActions/issueActions/prActions persists across reload and blocks those events', async () => {
+  let socketId = ''
+  const sentFrames = []
+  const plugin = loadPlugin(PLUGIN_DIR, {
+    storage: AUTH_STORAGE,
+    credentials: { 'conn-bug': { trigger: '/bug' } },
+    botsList: () => ({
+      bots: [{ id: 'bot-bug', handle: 'bug', name: '你来找Bug', paused: false, isDefault: true, replyMode: 'summary', scope: [] }],
+      defaultBotId: 'bot-bug',
+      roles: true,
+    }),
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        ok: true,
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketId = socket.id
+    },
+    wsSend: (frame) => sentFrames.push(JSON.parse(frame.data)),
+  })
+
+  await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_BUG })
+  await plugin.emit('network.ws.open', { id: socketId })
+
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotEvents',
+      connectionId: 'conn-bug',
+      settings: {
+        events: ['issue_comment', 'pull_request_review_comment'],
+        ciActions: [],
+        ciFailuresOnly: false,
+        issueActions: [],
+        prActions: [],
+        eventDedupSeconds: 30,
+      },
+    },
+  })
+
+  const saved = plugin.storage.get('bot_event_settings')?.['conn-bug']
+  assert.deepEqual(saved.events, ['issue_comment', 'pull_request_review_comment'])
+  assert.deepEqual(saved.ciActions, [], 'empty ciActions must persist as []')
+  assert.deepEqual(saved.issueActions, [], 'empty issueActions must persist as []')
+  assert.deepEqual(saved.prActions, [], 'empty prActions must persist as []')
+
+  const snap = plugin.posted.at(-1).message.snapshot
+  const bugSnap = snap.bots.find((b) => b.connectionId === 'conn-bug')
+  assert.deepEqual(bugSnap.eventSettings.ciActions, [])
+  assert.deepEqual(bugSnap.eventSettings.issueActions, [])
+  assert.deepEqual(bugSnap.eventSettings.prActions, [])
+
+  const base = {
+    type: 'delivery',
+    installationId: 199869985,
+    repo: 'sealos-apps/manta',
+    number: 150,
+    title: 'Comment only test',
+    state: 'open',
+    labels: [],
+    commentId: 801,
+    authorId: '4150905',
+    authorLogin: 'cuisongliu',
+    authorRole: 'owner',
+    fromBot: false,
+    mentionHandle: null,
+    summary: 'hello',
+    url: 'https://github.com/sealos-apps/manta/issues/150',
+    createdAt: '2027-01-02T00:00:00Z',
+  }
+
+  for (const [deliveryId, event, action] of [
+    ['e-ci', 'check_run', 'completed'],
+    ['e-issue', 'issues', 'opened'],
+    ['e-pr', 'pull_request', 'opened'],
+    ['e-comment', 'issue_comment', 'created'],
+    ['e-rcomment', 'pull_request_review_comment', 'created'],
+  ]) {
+    await plugin.emit('network.ws.message', {
+      id: socketId,
+      data: JSON.stringify({ ...base, deliveryId, event, action }),
+    })
+  }
+
+  assert.deepEqual(
+    plugin.inbounds.map((m) => m.deliveryId),
+    ['e-comment', 'e-rcomment'],
+    'only checked comment events should pass through',
+  )
+
+  // Verify empty arrays survive a simulated reload
+  const reloaded = loadPlugin(PLUGIN_DIR, {
+    storage: Object.fromEntries(plugin.storage.entries()),
+    credentials: { 'conn-bug': { trigger: '/bug' } },
+    botsList: () => ({
+      bots: [{ id: 'bot-bug', handle: 'bug', name: '你来找Bug', paused: false, isDefault: true, replyMode: 'summary', scope: [] }],
+      defaultBotId: 'bot-bug',
+      roles: true,
+    }),
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        ok: true,
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta'] }],
+      }),
+    }),
+  })
+  await reloaded.emit('ui.message', { view: 'status', frame: 'f1', params: {}, locale: 'zh-CN', message: { type: 'load' } })
+  const reloadedBug = reloaded.posted.at(-1).message.snapshot.bots.find((b) => b.connectionId === 'conn-bug')
+  assert.deepEqual(reloadedBug.eventSettings.ciActions, [])
+  assert.deepEqual(reloadedBug.eventSettings.issueActions, [])
+  assert.deepEqual(reloadedBug.eventSettings.prActions, [])
+
+  await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
+})
