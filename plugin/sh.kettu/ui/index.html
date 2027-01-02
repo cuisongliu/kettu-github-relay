@@ -61,6 +61,59 @@
     }
     button.sm { padding: 4px 9px; font-size: 11px; }
     button:disabled { opacity: 0.42; cursor: not-allowed; }
+    .btn-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      text-decoration: none;
+      border: 1px solid var(--border-default, #d4d4d8);
+      background: var(--bg-surface, #fff);
+      color: var(--text-primary, #18181b);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+    }
+    .btn-link.primary {
+      background: var(--text-primary, #18181b);
+      color: var(--bg-surface, #fff);
+      border-color: transparent;
+    }
+    .btn-link:hover { opacity: 0.88; }
+    .oauth-fallback-box {
+      margin: 14px auto 0;
+      max-width: 560px;
+      text-align: left;
+      border: 1px solid var(--border-default, #d4d4d8);
+      background: var(--bg-subtle, #f4f4f5);
+      border-radius: 10px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 12px;
+    }
+    .oauth-url-input {
+      width: 100%;
+      padding: 6px 9px;
+      border: 1px solid var(--border-default, #d4d4d8);
+      border-radius: 7px;
+      background: var(--bg-surface, #fff);
+      color: var(--text-primary, #18181b);
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+    }
+    .fallback-banner {
+      border: 1px solid var(--border-default, #d4d4d8);
+      background: var(--bg-subtle, #f4f4f5);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
     .toast {
       position: fixed;
       left: 50%;
@@ -645,7 +698,34 @@
     let eventSettingsBanner = ''
     /** @type {string | null} */
     let pendingAction = null
+    /** @type {string | null} */
+    let fallbackExternalUrl = null
     let toastText = ''
+
+    async function copyTextSafe(text) {
+      const val = String(text || '')
+      if (!val) return false
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(val)
+          return true
+        }
+      } catch {}
+      try {
+        const ta = document.createElement('textarea')
+        ta.value = val
+        ta.style.position = 'fixed'
+        ta.style.left = '-9999px'
+        document.body.appendChild(ta)
+        ta.focus()
+        ta.select()
+        const ok = document.execCommand('copy')
+        ta.remove()
+        return Boolean(ok)
+      } catch {
+        return false
+      }
+    }
     /** @type {ReturnType<typeof setTimeout> | null} */
     let toastTimer = null
     /** @type {string} */
@@ -869,6 +949,19 @@
       }
       const snap = snapshot || { status: 'signed_out', installations: [], bots: [], recentEvents: [], onlineHostIds: [], pendingDeliveries: 0 }
       const alertHtml = snap.errorMessage ? `<div class="alert">${esc(snap.errorMessage)}</div>` : ''
+      const fallbackBannerHtml = fallbackExternalUrl
+        ? `<div class="fallback-banner">
+            <div class="row">
+              <span>${t('当前在远端设备操作，无法自动在宿主电脑打开浏览器，请在当前设备打开或复制：', 'Remote device detected — open or copy this link on your current device:')}</span>
+              <div class="actions">
+                <a class="btn-link primary sm" href="${esc(fallbackExternalUrl)}" target="_blank" rel="noopener noreferrer">${t('打开链接', 'Open link')}</a>
+                <button class="sm" type="button" id="btn-copy-fallback">${t('复制链接', 'Copy')}</button>
+                <button class="sm" type="button" id="btn-dismiss-fallback">${t('关闭', 'Dismiss')}</button>
+              </div>
+            </div>
+            <input class="oauth-url-input" type="text" readonly id="fallback-url-input" value="${esc(fallbackExternalUrl)}" />
+          </div>`
+        : ''
 
       if (snap.status === 'signed_out' || snap.status === 'oauth_missing' || snap.status === 'unreachable') {
         const missing = snap.status === 'oauth_missing'
@@ -894,7 +987,24 @@
               ${snap.oauthPending ? `<button id="btn-cancel-login">${t('取消等待', 'Cancel')}</button>` : ''}
               <button id="btn-refresh">${t('刷新', 'Refresh')}</button>
             </div>
-            ${snap.oauthPending ? `<p class="sub" style="margin-top:10px">${t('正在等待浏览器完成授权… 如关闭了网页可直接点「重新打开 GitHub 登录」。', 'Waiting for browser authorization… Click Retry if you closed the tab.')}</p>` : ''}
+            ${
+              snap.oauthPending && snap.oauthAuthorizeUrl
+                ? `<div class="oauth-fallback-box">
+                    <div>${
+                      snap.oauthOpenBlocked
+                        ? t('当前在远端设备操作，无法自动在宿主电脑弹出浏览器。请在当前设备打开或复制下方链接完成授权，完成后此页面会自动登录：', 'Remote device detected — open or copy the link below on your current device to finish sign-in:')
+                        : t('如果浏览器没有自动弹出，可直接打开或复制下方链接完成授权：', 'If your browser did not open automatically, open or copy this link:')
+                    }</div>
+                    <input class="oauth-url-input" type="text" readonly id="oauth-url-input" value="${esc(snap.oauthAuthorizeUrl)}" />
+                    <div class="actions">
+                      <a class="btn-link primary" href="${esc(snap.oauthAuthorizeUrl)}" target="_blank" rel="noopener noreferrer">${t('打开授权链接', 'Open authorize link')}</a>
+                      <button type="button" id="btn-copy-oauth">${t('复制授权链接', 'Copy link')}</button>
+                    </div>
+                  </div>`
+                : snap.oauthPending
+                  ? `<p class="sub" style="margin-top:10px">${t('正在等待浏览器完成授权… 如关闭了网页可直接点「重新打开 GitHub 登录」。', 'Waiting for browser authorization… Click Retry if you closed the tab.')}</p>`
+                  : ''
+            }
           </div>
           ${alertHtml}
         `
@@ -904,6 +1014,15 @@
         if (cancelBtn) cancelBtn.onclick = () => send({ type: 'cancelLogin' })
         const refreshBtn = document.getElementById('btn-refresh')
         if (refreshBtn) refreshBtn.onclick = () => { loading = true; render(); send({ type: 'load' }) }
+        const oauthUrlInput = document.getElementById('oauth-url-input')
+        if (oauthUrlInput) oauthUrlInput.onclick = () => oauthUrlInput.select()
+        const copyOauthBtn = document.getElementById('btn-copy-oauth')
+        if (copyOauthBtn && snap.oauthAuthorizeUrl) {
+          copyOauthBtn.onclick = async () => {
+            const ok = await copyTextSafe(snap.oauthAuthorizeUrl)
+            showToast(ok ? t('已复制授权链接', 'Copied authorize link') : t('请长按上方输入框手动复制', 'Select and copy the URL above'))
+          }
+        }
         return
       }
 
@@ -1236,6 +1355,7 @@
           </div>
         </div>
         ${alertHtml}
+        ${fallbackBannerHtml}
         <div class="card">
           <div class="row">
             <div>
@@ -1718,6 +1838,17 @@
         }
       }
 
+      const copyFallbackBtn = document.getElementById('btn-copy-fallback')
+      if (copyFallbackBtn && fallbackExternalUrl) {
+        copyFallbackBtn.onclick = async () => {
+          const ok = await copyTextSafe(fallbackExternalUrl)
+          showToast(ok ? t('已复制链接', 'Copied link') : t('请长按上方输入框手动复制', 'Select and copy the URL above'))
+        }
+      }
+      const fallbackUrlInput = document.getElementById('fallback-url-input')
+      if (fallbackUrlInput) fallbackUrlInput.onclick = () => fallbackUrlInput.select()
+      const dismissFallbackBtn = document.getElementById('btn-dismiss-fallback')
+      if (dismissFallbackBtn) dismissFallbackBtn.onclick = () => { fallbackExternalUrl = null; render() }
       const btnInstall = document.getElementById('btn-install')
       if (btnInstall && snap.installUrl) btnInstall.onclick = () => {
         showToast(t('正在浏览器打开 GitHub 授权页…', 'Opening GitHub authorization…'))
@@ -1747,6 +1878,12 @@
 
     if (typeof kettu !== 'undefined') {
       kettu.onMessage((msg) => {
+        if (msg && msg.type === 'openUrlFallback' && msg.url) {
+          fallbackExternalUrl = String(msg.url)
+          render()
+          showToast(t('当前在远端设备，请打开或复制上方链接', 'Remote device — open or copy the link above'))
+          return
+        }
         if (msg && msg.type === 'state') {
           loading = false
           pendingAction = null

@@ -1847,3 +1847,75 @@ test('per-rule other username allowlist restricts both write ops and dispatch ru
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
 })
+
+test('remote-device system.open rejection surfaces copyable OAuth and openUrl fallback links', async () => {
+  const uiHtml = fs.readFileSync(path.join(PLUGIN_DIR, 'sh.kettu', 'ui', 'index.html'), 'utf8')
+  assert.match(uiHtml, /oauth-fallback-box/, 'UI should show oauth-fallback-box with open/copy controls')
+  assert.match(uiHtml, /btn-copy-oauth/, 'UI should include a copy authorize link button')
+  assert.match(uiHtml, /openUrlFallback/, 'UI should handle openUrlFallback messages from main.js')
+
+  const authUrl = 'https://github.com/login/oauth/authorize?client_id=Iv23test&state=st-remote'
+  const manageUrl = 'https://github.com/apps/kettu-bot-for-github/installations/new'
+
+  // Simulate Kettu rejecting `system.open` when triggered from a remote device.
+  const mainSrc = fs.readFileSync(path.join(PLUGIN_DIR, 'sh.kettu', 'main.js'), 'utf8')
+  const handlers = new Map()
+  const posted = []
+  const fakeKettu = {
+    on(event, fn) {
+      handlers.set(event, fn)
+    },
+    async call(method, arg1) {
+      if (method === 'storage.get') return undefined
+      if (method === 'storage.set' || method === 'storage.delete') return null
+      if (method === 'app.locale') return 'zh-CN'
+      if (method === 'network.fetch') {
+        if (String(arg1).endsWith('/v1/auth/start')) {
+          return {
+            status: 200,
+            body: JSON.stringify({ authorizeUrl: authUrl, state: 'st-remote', sessionCode: 'sc-remote' }),
+          }
+        }
+        return { status: 200, body: JSON.stringify({ ok: true, oauthConfigured: true, appConfigured: true }) }
+      }
+      if (method === 'system.open') {
+        throw new Error('The user is on another device, and this would open on the computer')
+      }
+      if (method === 'ui.postMessage') {
+        posted.push(arg1)
+        return null
+      }
+      return null
+    },
+  }
+  const origSetTimeout = globalThis.setTimeout
+  const timers = []
+  try {
+    globalThis.setTimeout = (fn) => {
+      const id = timers.length + 1
+      timers.push({ id, fn })
+      return id
+    }
+    const loadMain = new Function('kettu', mainSrc)
+    loadMain(fakeKettu)
+
+    await handlers.get('ui.message')({ view: 'status', frame: 'f1', locale: 'zh-CN', message: { type: 'login' } })
+    const snap = posted.at(-1).snapshot
+    assert.equal(snap.oauthPending, true, 'OAuth polling must continue when system.open fails on remote device')
+    assert.equal(snap.oauthOpenBlocked, true, 'oauthOpenBlocked should signal remote open fallback hint')
+    assert.equal(snap.oauthAuthorizeUrl, authUrl, 'validated authorizeUrl must be surfaced for open/copy')
+
+    await handlers.get('ui.message')({ view: 'status', frame: 'f1', locale: 'zh-CN', message: { type: 'cancelLogin' } })
+    const afterCancel = posted.at(-1).snapshot
+    assert.equal(afterCancel.oauthPending, false)
+    assert.equal(afterCancel.oauthOpenBlocked, false)
+    assert.equal(afterCancel.oauthAuthorizeUrl, null, 'cancelLogin must clear temporary authorizeUrl')
+
+    await handlers.get('ui.message')({ view: 'status', frame: 'f1', locale: 'zh-CN', message: { type: 'openUrl', url: manageUrl } })
+    const fb = posted.at(-1)
+    assert.equal(fb.type, 'openUrlFallback', 'openUrl must post openUrlFallback when system.open fails')
+    assert.equal(fb.url, manageUrl)
+  } finally {
+    globalThis.setTimeout = origSetTimeout
+  }
+})
