@@ -64,7 +64,7 @@ const MAX_ISSUE_OP_ITEMS = 10
 const MAX_PENDING_ISSUE_OPS = 100
 const DEFAULT_ISSUE_OPS_ALLOWED_ROLES = ['owner', 'maintainer']
 const VALID_ISSUE_OPS_ROLES = new Set(['owner', 'maintainer', 'other'])
-const VALID_RULE_ACTIONS = new Set(['none', 'assign', 'unassign', 'label', 'unlabel'])
+const VALID_RULE_ACTIONS = new Set(['none', 'assign', 'unassign', 'review', 'unreview', 'label', 'unlabel'])
 const DEFAULT_ASSIGN_COMMANDS = ['/assign', '/cc', '/owner', '/指派']
 const DEFAULT_UNASSIGN_COMMANDS = ['/unassign', '/uncc', '/取消指派']
 const DEFAULT_LABEL_COMMANDS = ['/label', '/tag', '/kind', '/priority', '/area', '/标签']
@@ -95,7 +95,7 @@ const MAX_PERSISTED_DELIVERY_META = 200
  *   login: string
  * }} StoredAuth
  *
- * @typedef {'none' | 'assign' | 'unassign' | 'label' | 'unlabel'} BotRuleAction
+ * @typedef {'none' | 'assign' | 'unassign' | 'review' | 'unreview' | 'label' | 'unlabel'} BotRuleAction
  * @typedef {{ command: string; prompt: string; repos: string[] | null; action?: BotRuleAction; roles?: string[] | null; labelPrefix?: string; allowedUsers?: string[] }} BotCommandRule
  * @typedef {{ labels: string[]; mode: 'or' | 'and' }} BotLabelFilter
  * @typedef {{
@@ -1488,16 +1488,20 @@ function escapeRegExp(text) {
  * @param {string} rawText
  * @param {string} authorLogin
  * @param {string} effectiveRole
- * @param {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[]; labelPrefix?: string; allowedUsers?: string[] }>} bindings
+ * @param {Array<{ action: 'assign' | 'unassign' | 'review' | 'unreview' | 'label' | 'unlabel'; aliases: string[]; roles: string[]; labelPrefix?: string; allowedUsers?: string[] }>} bindings
+ * @param {boolean} [isPr]
  */
-function parseIssueOpsFromBindings(rawText, authorLogin, effectiveRole, bindings) {
+function parseIssueOpsFromBindings(rawText, authorLogin, effectiveRole, bindings, isPr = false) {
   const addAssignees = /** @type {string[]} */ ([])
   const removeAssignees = /** @type {string[]} */ ([])
+  const addReviewers = /** @type {string[]} */ ([])
+  const removeReviewers = /** @type {string[]} */ ([])
   const addLabels = /** @type {string[]} */ ([])
   const removeLabels = /** @type {string[]} */ ([])
   const deniedKinds = /** @type {string[]} */ ([])
+  let reviewSkippedOnIssue = false
 
-  /** @type {Map<string, Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; roles: string[]; labelPrefix: string; allowedUsers: string[] }>>} */
+  /** @type {Map<string, Array<{ action: 'assign' | 'unassign' | 'review' | 'unreview' | 'label' | 'unlabel'; roles: string[]; labelPrefix: string; allowedUsers: string[] }>>} */
   const aliasMap = new Map()
   for (const b of bindings) {
     const labelPrefix = b.labelPrefix ? normalizeLabelPrefix(b.labelPrefix) : ''
@@ -1514,7 +1518,8 @@ function parseIssueOpsFromBindings(rawText, authorLogin, effectiveRole, bindings
     return {
       hasOps: false,
       deniedKinds,
-      ops: { addAssignees, removeAssignees, addLabels, removeLabels },
+      reviewSkippedOnIssue,
+      ops: { addAssignees, removeAssignees, addReviewers, removeReviewers, addLabels, removeLabels },
       remainingText: String(rawText ?? '').trim(),
     }
   }
@@ -1577,6 +1582,24 @@ function parseIssueOpsFromBindings(rawText, authorLogin, effectiveRole, bindings
             const targetUser = a.toLowerCase() === 'me' && authorLogin ? authorLogin : a
             pushOp(removeAssignees, addAssignees, targetUser, true)
           }
+        } else if (opType === 'review') {
+          if (!isPr) {
+            if (args.length > 0) reviewSkippedOnIssue = true
+          } else {
+            for (const a of args) {
+              const targetUser = a.toLowerCase() === 'me' && authorLogin ? authorLogin : a
+              pushOp(addReviewers, removeReviewers, targetUser, true)
+            }
+          }
+        } else if (opType === 'unreview') {
+          if (!isPr) {
+            if (args.length > 0) reviewSkippedOnIssue = true
+          } else {
+            for (const a of args) {
+              const targetUser = a.toLowerCase() === 'me' && authorLogin ? authorLogin : a
+              pushOp(removeReviewers, addReviewers, targetUser, true)
+            }
+          }
         } else if (opType === 'label') {
           for (const l of args) pushOp(addLabels, removeLabels, applyLabelPrefix(l, allowed.labelPrefix), false)
         } else if (opType === 'unlabel') {
@@ -1592,12 +1615,15 @@ function parseIssueOpsFromBindings(rawText, authorLogin, effectiveRole, bindings
     sawAnyMatchedCmd ||
     addAssignees.length > 0 ||
     removeAssignees.length > 0 ||
+    addReviewers.length > 0 ||
+    removeReviewers.length > 0 ||
     addLabels.length > 0 ||
     removeLabels.length > 0
   return {
     hasOps,
     deniedKinds,
-    ops: { addAssignees, removeAssignees, addLabels, removeLabels },
+    reviewSkippedOnIssue,
+    ops: { addAssignees, removeAssignees, addReviewers, removeReviewers, addLabels, removeLabels },
     remainingText: remainingLines.join('\n').trim(),
   }
 }
@@ -1606,11 +1632,11 @@ function parseIssueOpsFromBindings(rawText, authorLogin, effectiveRole, bindings
  * Collects explicit write-action rule bindings for this delivery from active Bot rules.
  * Falls back to legacy `issue_ops_config` ONLY if that key was explicitly persisted and no Bot defines action rules.
  * @param {DeliveryEnvelope} delivery
- * @returns {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[]; labelPrefix?: string; allowedUsers?: string[] }>}
+ * @returns {Array<{ action: 'assign' | 'unassign' | 'review' | 'unreview' | 'label' | 'unlabel'; aliases: string[]; roles: string[]; labelPrefix?: string; allowedUsers?: string[] }>}
  */
 function collectIssueOpsBindings(delivery) {
   const wantRepo = delivery.repo.toLowerCase()
-  /** @type {Array<{ action: 'assign' | 'unassign' | 'label' | 'unlabel'; aliases: string[]; roles: string[]; labelPrefix?: string; allowedUsers?: string[] }>} */
+  /** @type {Array<{ action: 'assign' | 'unassign' | 'review' | 'unreview' | 'label' | 'unlabel'; aliases: string[]; roles: string[]; labelPrefix?: string; allowedUsers?: string[] }>} */
   const bindings = []
   let hasAnyExplicitActionRule = false
 
@@ -1620,7 +1646,14 @@ function collectIssueOpsBindings(delivery) {
     if (!repoOk) continue
     for (const rule of entry.rules) {
       const act = rule.action
-      if (act !== 'assign' && act !== 'unassign' && act !== 'label' && act !== 'unlabel') continue
+      if (
+        act !== 'assign' &&
+        act !== 'unassign' &&
+        act !== 'review' &&
+        act !== 'unreview' &&
+        act !== 'label' &&
+        act !== 'unlabel'
+      ) continue
       hasAnyExplicitActionRule = true
       if (Array.isArray(rule.repos) && rule.repos.length > 0) {
         if (!rule.repos.some((r) => r.toLowerCase() === wantRepo)) continue
@@ -1662,6 +1695,14 @@ function formatIssueOpsReceipt(res, isZh) {
   if (Array.isArray(applied.removeAssignees) && applied.removeAssignees.length > 0) {
     const list = applied.removeAssignees.map((u) => `@${u}`).join(', ')
     parts.push(isZh ? `已移除指派：${list}` : `Unassigned: ${list}`)
+  }
+  if (Array.isArray(applied.addReviewers) && applied.addReviewers.length > 0) {
+    const list = applied.addReviewers.map((u) => `@${u}`).join(', ')
+    parts.push(isZh ? `已请求审查：${list}` : `Requested review: ${list}`)
+  }
+  if (Array.isArray(applied.removeReviewers) && applied.removeReviewers.length > 0) {
+    const list = applied.removeReviewers.map((u) => `@${u}`).join(', ')
+    parts.push(isZh ? `已取消审查：${list}` : `Removed review: ${list}`)
   }
   if (Array.isArray(applied.addLabels) && applied.addLabels.length > 0) {
     const list = applied.addLabels.join(', ')
@@ -2223,9 +2264,12 @@ kettu.on('network.ws.message', async ({ id, data }) => {
     !delivery.fromBot &&
     ISSUE_OPS_EVENTS.has(`${String(delivery.event).toLowerCase()}:${String(delivery.action).toLowerCase()}`)
   const opsBindings = canParseOps ? collectIssueOpsBindings(effectiveDelivery) : []
+  const isPrTarget =
+    String(delivery.event ?? '').toLowerCase().startsWith('pull_request') ||
+    /\/pull\/\d+/i.test(String(delivery.url ?? ''))
   const parsedOps = opsBindings.length > 0
-    ? parseIssueOpsFromBindings(delivery.summary, delivery.authorLogin, effectiveRole, opsBindings)
-    : { hasOps: false, deniedKinds: [], ops: null, remainingText: delivery.summary }
+    ? parseIssueOpsFromBindings(delivery.summary, delivery.authorLogin, effectiveRole, opsBindings, isPrTarget)
+    : { hasOps: false, deniedKinds: [], reviewSkippedOnIssue: false, ops: null, remainingText: delivery.summary }
   let opsDispatched = false
   if (parsedOps.hasOps && parsedOps.ops) {
     if (parsedOps.deniedKinds.length > 0) {
@@ -2233,10 +2277,30 @@ kettu.on('network.ws.message', async ({ id, data }) => {
         `Ignored issue_ops [${parsedOps.deniedKinds.join(', ')}] on ${target} from @${delivery.authorLogin} (role=${effectiveRole})`,
       )
     }
+    if (parsedOps.reviewSkippedOnIssue) {
+      console.info(`Skipped review/unreview on non-PR issue ${target}`)
+      await kettu
+        .call('network.ws.send', {
+          id,
+          data: JSON.stringify({
+            type: 'reply',
+            deliveryId: delivery.deliveryId,
+            repo: delivery.repo,
+            number: delivery.number,
+            installationId: delivery.installationId,
+            body: isZh
+              ? '⚠️ 仅 PR 支持请求/取消审查（Issue 请用 /assign 或 /unassign）'
+              : '⚠️ Review requests apply to pull requests only (use /assign or /unassign on issues).',
+          }),
+        })
+        .catch(() => {})
+    }
     const allowedOps = parsedOps.ops
     const hasAllowedOps =
       allowedOps.addAssignees.length > 0 ||
       allowedOps.removeAssignees.length > 0 ||
+      allowedOps.addReviewers.length > 0 ||
+      allowedOps.removeReviewers.length > 0 ||
       allowedOps.addLabels.length > 0 ||
       allowedOps.removeLabels.length > 0
     if (hasAllowedOps) {

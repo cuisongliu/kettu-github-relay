@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **`/cc` / `/uncc` now support PR reviewers (PR-only)**: added `addAppReviewers` / `removeAppReviewers` on the relay (`POST`/`DELETE /repos/{repo}/pulls/{number}/requested_reviewers`) and **`review` / `unreview`** rule actions in the plugin, splitting `/cc` and `/uncc` out of `assign` in presets. On Issues, `/cc` does not fall back to assignees and replies with a PR-only hint.
+
 - **Fixed empty event action arrays reverting to defaults**: saving `ciActions: []`, `issueActions: []`, or `prActions: []` previously bounced back to default lists (e.g. `CI: 1`) and was treated as "allow all". Empty action lists now persist faithfully, block matching events, and show `CI: Off` in the summary badge.
 
 - **Fixed remote-device OAuth sign-in & link open error**: caught `system.open` failures when clicking from another device (`The user is on another device, and this would open on the computer`). The console now surfaces validated **Open** / **Copy** link controls while polling continues, clearing the temporary URL immediately on sign-in, cancel, or expiry. **Manage** (`openUrl`) falls back to an inline copyable banner as well.

@@ -814,20 +814,26 @@
 
     const OPS_PRESETS = {
       recommended: [
-        { action: 'assign', command: '/assign, /cc, /owner, /指派', roles: ['owner', 'maintainer'] },
-        { action: 'unassign', command: '/unassign, /uncc, /取消指派', roles: ['owner', 'maintainer'] },
+        { action: 'assign', command: '/assign, /owner, /指派', roles: ['owner', 'maintainer'] },
+        { action: 'unassign', command: '/unassign, /取消指派', roles: ['owner', 'maintainer'] },
+        { action: 'review', command: '/cc, /review, /审查', roles: ['owner', 'maintainer'] },
+        { action: 'unreview', command: '/uncc, /unreview, /取消审查', roles: ['owner', 'maintainer'] },
         { action: 'label', command: '/label, /tag, /kind, /priority, /area, /标签', roles: ['owner', 'maintainer'] },
         { action: 'unlabel', command: '/unlabel, /untag, /remove-label, /remove-kind, /remove-priority, /remove-area, /去标签', roles: ['owner', 'maintainer'] },
       ],
       compact_en: [
         { action: 'assign', command: '/assign', roles: ['owner', 'maintainer'] },
         { action: 'unassign', command: '/unassign', roles: ['owner', 'maintainer'] },
+        { action: 'review', command: '/cc', roles: ['owner', 'maintainer'] },
+        { action: 'unreview', command: '/uncc', roles: ['owner', 'maintainer'] },
         { action: 'label', command: '/label', roles: ['owner', 'maintainer'] },
         { action: 'unlabel', command: '/unlabel', roles: ['owner', 'maintainer'] },
       ],
       zh_only: [
         { action: 'assign', command: '/指派', roles: ['owner', 'maintainer'] },
         { action: 'unassign', command: '/取消指派', roles: ['owner', 'maintainer'] },
+        { action: 'review', command: '/审查', roles: ['owner', 'maintainer'] },
+        { action: 'unreview', command: '/取消审查', roles: ['owner', 'maintainer'] },
         { action: 'label', command: '/标签, /打标签', roles: ['owner', 'maintainer'] },
         { action: 'unlabel', command: '/去标签, /删标签', roles: ['owner', 'maintainer'] },
       ],
@@ -1220,6 +1226,8 @@
                       <option value="none" ${ruleAction === 'none' ? 'selected' : ''}>${t('普通触发', 'Trigger')}</option>
                       <option value="assign" ${ruleAction === 'assign' ? 'selected' : ''}>${t('指派', 'Assign')}</option>
                       <option value="unassign" ${ruleAction === 'unassign' ? 'selected' : ''}>${t('取消指派', 'Unassign')}</option>
+                      <option value="review" ${ruleAction === 'review' ? 'selected' : ''}>${t('请求审查', 'Reviewer')}</option>
+                      <option value="unreview" ${ruleAction === 'unreview' ? 'selected' : ''}>${t('取消审查', 'Unreview')}</option>
                       <option value="label" ${ruleAction === 'label' ? 'selected' : ''}>${t('加标签', 'Label')}</option>
                       <option value="unlabel" ${ruleAction === 'unlabel' ? 'selected' : ''}>${t('去标签', 'Unlabel')}</option>
                     </select>
