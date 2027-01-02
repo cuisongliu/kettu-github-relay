@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.14 - 2027-01-02
 
 - **`/cc` / `/uncc` now support PR reviewers (PR-only)**: added `addAppReviewers` / `removeAppReviewers` on the relay (`POST`/`DELETE /repos/{repo}/pulls/{number}/requested_reviewers`) and **`review` / `unreview`** rule actions in the plugin, splitting `/cc` and `/uncc` out of `assign` in presets. On Issues, `/cc` does not fall back to assignees and replies with a PR-only hint.
 
