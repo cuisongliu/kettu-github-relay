@@ -17,9 +17,11 @@ import {
   ALLOWED_REACTIONS,
   addAppAssignees,
   addAppLabels,
+  addAppReviewers,
   removeAppAssignees,
   removeAppLabels,
   removeAppReaction,
+  removeAppReviewers,
   renderManifestCallbackHtml,
   renderManifestSetupHtml,
   sanitizeAssignees,
@@ -677,6 +679,8 @@ test('sanitizeAssignees/sanitizeLabels and App assign/label helpers (including 4
     const base = { appId: '123', privateKeyPem: pem, installationId: 77, repo: 'sealos-apps/manta', number: 125, apiBase: 'https://api.example.test' }
     assert.deepEqual(await addAppAssignees({ ...base, assignees: ['@alice'] }), ['alice'])
     assert.deepEqual(await removeAppAssignees({ ...base, assignees: ['bob'] }), ['bob'])
+    assert.deepEqual(await addAppReviewers({ ...base, reviewers: ['@carol'] }), ['carol'])
+    assert.deepEqual(await removeAppReviewers({ ...base, reviewers: ['dave'] }), ['dave'])
     assert.deepEqual(await addAppLabels({ ...base, labels: ['bug', 'needs triage'] }), ['bug', 'needs triage'])
     assert.deepEqual(await removeAppLabels({ ...base, labels: ['missing', 'old'] }), ['missing', 'old'])
 
@@ -684,6 +688,8 @@ test('sanitizeAssignees/sanitizeLabels and App assign/label helpers (including 4
     assert.deepEqual(methods, [
       ['POST', '/repos/sealos-apps/manta/issues/125/assignees', { assignees: ['alice'] }],
       ['DELETE', '/repos/sealos-apps/manta/issues/125/assignees', { assignees: ['bob'] }],
+      ['POST', '/repos/sealos-apps/manta/pulls/125/requested_reviewers', { reviewers: ['carol'] }],
+      ['DELETE', '/repos/sealos-apps/manta/pulls/125/requested_reviewers', { reviewers: ['dave'] }],
       ['POST', '/repos/sealos-apps/manta/issues/125/labels', { labels: ['bug', 'needs triage'] }],
       ['DELETE', '/repos/sealos-apps/manta/issues/125/labels/missing', null],
       ['DELETE', '/repos/sealos-apps/manta/issues/125/labels/old', null],

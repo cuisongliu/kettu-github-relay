@@ -2045,3 +2045,126 @@ test('saving empty ciActions/issueActions/prActions persists across reload and b
 
   await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
 })
+
+test('/cc and /uncc request/remove PR reviewers only and never fall back to assignees on issues', async () => {
+  let socketId = ''
+  const sentFrames = []
+  const plugin = loadPlugin(PLUGIN_DIR, {
+    storage: AUTH_STORAGE,
+    credentials: { 'conn-bug': { trigger: '/bug' } },
+    botsList: () => ({
+      bots: [{ id: 'bot-bug', handle: 'bug', name: '你来找Bug', paused: false, isDefault: true, replyMode: 'summary', scope: [] }],
+      defaultBotId: 'bot-bug',
+      roles: true,
+    }),
+    fetch: () => ({
+      status: 200,
+      body: JSON.stringify({
+        ok: true,
+        appConfigured: true,
+        appSlug: 'kettu-bot-for-github',
+        installations: [{ installationId: 199869985, accountLogin: 'sealos-apps', repositories: ['sealos-apps/manta'] }],
+      }),
+    }),
+    wsOpen: (socket) => {
+      socketId = socket.id
+    },
+    wsSend: (frame) => sentFrames.push(JSON.parse(frame.data)),
+  })
+
+  await plugin.emit('botChannel.start', { channel: 'github', connection: CONN_BUG })
+  await plugin.emit('network.ws.open', { id: socketId })
+
+  await plugin.emit('ui.message', {
+    view: 'status',
+    frame: 'f1',
+    params: {},
+    locale: 'zh-CN',
+    message: {
+      type: 'saveBotTrigger',
+      connectionId: 'conn-bug',
+      requireTrigger: true,
+      rules: [
+        { command: '/assign', prompt: '', repos: null, action: 'assign', roles: ['owner', 'maintainer'] },
+        { command: '/cc, /review', prompt: '', repos: null, action: 'review', roles: ['owner', 'maintainer'] },
+        { command: '/uncc, /unreview', prompt: '', repos: null, action: 'unreview', roles: ['owner', 'maintainer'] },
+        { command: '/label', prompt: '', repos: null, action: 'label', roles: ['owner', 'maintainer'] },
+      ],
+    },
+  })
+
+  const base = {
+    type: 'delivery',
+    event: 'issue_comment',
+    action: 'created',
+    installationId: 199869985,
+    repo: 'sealos-apps/manta',
+    title: 'Reviewer test',
+    state: 'open',
+    labels: [],
+    commentId: 901,
+    authorId: '4150905',
+    authorLogin: 'cuisongliu',
+    authorRole: 'owner',
+    fromBot: false,
+    mentionHandle: null,
+    createdAt: '2027-01-02T00:00:00Z',
+  }
+
+  // 1) On a PR (/pull/201): /cc, /uncc, /assign, /label all dispatch accurately!
+  sentFrames.length = 0
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({
+      ...base,
+      deliveryId: 'rev-pr',
+      number: 201,
+      url: 'https://github.com/sealos-apps/manta/pull/201#issuecomment-901',
+      summary: '/cc @alice /uncc @bob /assign @carol /label bug',
+    }),
+  })
+  const prOps = sentFrames.find((f) => f.type === 'issue_ops' && f.deliveryId === 'rev-pr')
+  assert.ok(prOps, 'PR should dispatch issue_ops with reviewer changes')
+  assert.deepEqual(prOps.ops.addReviewers, ['alice'])
+  assert.deepEqual(prOps.ops.removeReviewers, ['bob'])
+  assert.deepEqual(prOps.ops.addAssignees, ['carol'])
+  assert.deepEqual(prOps.ops.addLabels, ['bug'])
+
+  // Receipt formats reviewers cleanly
+  sentFrames.length = 0
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({
+      type: 'issue_ops_result',
+      deliveryId: 'rev-pr',
+      ok: true,
+      repo: 'sealos-apps/manta',
+      number: 201,
+      installationId: 199869985,
+      applied: prOps.ops,
+      errors: [],
+    }),
+  })
+  const receipt = sentFrames.find((f) => f.type === 'reply' && f.deliveryId === 'rev-pr')
+  assert.match(receipt.body, /Requested review: @alice|已请求审查：@alice/)
+  assert.match(receipt.body, /Removed review: @bob|已取消审查：@bob/)
+
+  // 2) On an Issue (/issues/202): /cc does NOT fall back to assignees and posts a PR-only hint!
+  sentFrames.length = 0
+  await plugin.emit('network.ws.message', {
+    id: socketId,
+    data: JSON.stringify({
+      ...base,
+      deliveryId: 'rev-issue',
+      number: 202,
+      url: 'https://github.com/sealos-apps/manta/issues/202#issuecomment-902',
+      summary: '/cc @alice',
+    }),
+  })
+  assert.equal(sentFrames.some((f) => f.type === 'issue_ops' && f.deliveryId === 'rev-issue'), false, 'must NOT dispatch issue_ops on non-PR issue')
+  const hint = sentFrames.find((f) => f.type === 'reply' && f.deliveryId === 'rev-issue')
+  assert.ok(hint, 'should reply with PR-only hint on issue')
+  assert.match(hint.body, /仅 PR 支持|pull requests only/i)
+
+  await plugin.emit('botChannel.stop', { channel: 'github', connection: 'conn-bug' })
+})

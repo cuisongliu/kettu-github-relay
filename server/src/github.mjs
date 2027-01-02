@@ -460,6 +460,60 @@ export async function removeAppAssignees({ appId, privateKeyPem, installationId,
 }
 
 /**
+ * Requests one or more reviewers on a pull request as the GitHub App bot.
+ * @param {{ appId: string; privateKeyPem: string; installationId: number; repo: string; number: number; reviewers: string[]; apiBase?: string }} params
+ */
+export async function addAppReviewers({ appId, privateKeyPem, installationId, repo, number, reviewers, apiBase }) {
+  const clean = sanitizeAssignees(reviewers)
+  if (clean.length === 0) return []
+  const base = normalizeApiBase(apiBase)
+  const token = await getInstallationToken({ appId, privateKeyPem, installationId, apiBase: base })
+  const res = await fetch(`${base}/repos/${repo}/pulls/${number}/requested_reviewers`, {
+    method: 'POST',
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: 'application/vnd.github+json',
+      'content-type': 'application/json',
+      'x-github-api-version': API_VERSION,
+      'user-agent': USER_AGENT,
+    },
+    body: JSON.stringify({ reviewers: clean }),
+  })
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(`Add reviewers failed (HTTP ${res.status}): ${text.slice(0, 200)}`)
+  }
+  return clean
+}
+
+/**
+ * Removes one or more requested reviewers from a pull request as the GitHub App bot.
+ * @param {{ appId: string; privateKeyPem: string; installationId: number; repo: string; number: number; reviewers: string[]; apiBase?: string }} params
+ */
+export async function removeAppReviewers({ appId, privateKeyPem, installationId, repo, number, reviewers, apiBase }) {
+  const clean = sanitizeAssignees(reviewers)
+  if (clean.length === 0) return []
+  const base = normalizeApiBase(apiBase)
+  const token = await getInstallationToken({ appId, privateKeyPem, installationId, apiBase: base })
+  const res = await fetch(`${base}/repos/${repo}/pulls/${number}/requested_reviewers`, {
+    method: 'DELETE',
+    headers: {
+      authorization: `Bearer ${token}`,
+      accept: 'application/vnd.github+json',
+      'content-type': 'application/json',
+      'x-github-api-version': API_VERSION,
+      'user-agent': USER_AGENT,
+    },
+    body: JSON.stringify({ reviewers: clean }),
+  })
+  if (!res.ok) {
+    const text = await res.text().catch(() => '')
+    throw new Error(`Remove reviewers failed (HTTP ${res.status}): ${text.slice(0, 200)}`)
+  }
+  return clean
+}
+
+/**
  * Adds one or more labels to an issue or pull request as the GitHub App bot.
  * @param {{ appId: string; privateKeyPem: string; installationId: number; repo: string; number: number; labels: string[]; apiBase?: string }} params
  */

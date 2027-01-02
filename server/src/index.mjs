@@ -16,9 +16,11 @@ import {
   addAppAssignees,
   addAppLabels,
   addAppReaction,
+  addAppReviewers,
   removeAppAssignees,
   removeAppLabels,
   removeAppReaction,
+  removeAppReviewers,
   exchangeManifestCode,
   exchangeOAuthCode,
   fetchGitHubUser,
@@ -326,6 +328,8 @@ export function createRelayServer(options = {}) {
         const applied = {
           addAssignees: /** @type {string[]} */ ([]),
           removeAssignees: /** @type {string[]} */ ([]),
+          addReviewers: /** @type {string[]} */ ([]),
+          removeReviewers: /** @type {string[]} */ ([]),
           addLabels: /** @type {string[]} */ ([]),
           removeLabels: /** @type {string[]} */ ([]),
         }
@@ -341,6 +345,20 @@ export function createRelayServer(options = {}) {
         if (Array.isArray(ops.removeAssignees) && ops.removeAssignees.length > 0) {
           try {
             applied.removeAssignees = await removeAppAssignees({ ...common, assignees: ops.removeAssignees })
+          } catch (err) {
+            errors.push(err instanceof Error ? err.message : String(err))
+          }
+        }
+        if (Array.isArray(ops.addReviewers) && ops.addReviewers.length > 0) {
+          try {
+            applied.addReviewers = await addAppReviewers({ ...common, reviewers: ops.addReviewers })
+          } catch (err) {
+            errors.push(err instanceof Error ? err.message : String(err))
+          }
+        }
+        if (Array.isArray(ops.removeReviewers) && ops.removeReviewers.length > 0) {
+          try {
+            applied.removeReviewers = await removeAppReviewers({ ...common, reviewers: ops.removeReviewers })
           } catch (err) {
             errors.push(err instanceof Error ? err.message : String(err))
           }
