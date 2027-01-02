@@ -1071,19 +1071,24 @@
           })
           .join('')
       const hasCiEvent = evDraft.events.includes('check_run') || evDraft.events.includes('workflow_run')
-      const ciBadgeText = !hasCiEvent || evDraft.ciActions.length === 0
-        ? t('CI: 关', 'CI: Off')
-        : evDraft.ciFailuresOnly
-          ? t('CI 仅失败', 'CI failures only')
-          : t(`CI: ${evDraft.ciActions.length}`, `CI: ${evDraft.ciActions.length}`)
+      const hasIssueEvent = evDraft.events.includes('issues')
+      const hasPrEvent = evDraft.events.includes('pull_request')
+      const hasDedupEvent = hasIssueEvent || hasPrEvent
+      const summaryChips = [
+        `<span class="label-chip">${t(`${evDraft.events.length} 类事件`, `${evDraft.events.length} events`)}</span>`,
+        hasCiEvent
+          ? `<span class="label-chip">${evDraft.ciFailuresOnly ? t('CI 仅失败', 'CI failures only') : t(`CI: ${evDraft.ciActions.length}`, `CI: ${evDraft.ciActions.length}`)}</span>`
+          : '',
+        hasIssueEvent ? `<span class="label-chip">${t(`Issue: ${evDraft.issueActions.length}`, `Issue: ${evDraft.issueActions.length}`)}</span>` : '',
+        hasPrEvent ? `<span class="label-chip">${t(`PR: ${evDraft.prActions.length}`, `PR: ${evDraft.prActions.length}`)}</span>` : '',
+        hasDedupEvent ? `<span class="label-chip">${t(`防抖 ${evDraft.eventDedupSeconds}s`, `Dedup ${evDraft.eventDedupSeconds}s`)}</span>` : '',
+      ].filter(Boolean).join('')
       const eventBoxHtml = activeBot
         ? `<div class="event-box">
             <div class="event-head">
               <div class="event-summary">
                 <span class="trigger-label">${t('事件与防抖', 'Events & debounce')}</span>
-                <span class="label-chip">${t(`${evDraft.events.length} 类事件`, `${evDraft.events.length} events`)}</span>
-                <span class="label-chip">${ciBadgeText}</span>
-                <span class="label-chip">${t(`防抖 ${evDraft.eventDedupSeconds}s`, `Dedup ${evDraft.eventDedupSeconds}s`)}</span>
+                ${summaryChips}
                 ${eventSettingsBanner ? `<span class="saved-note">${esc(eventSettingsBanner)}</span>` : `<span class="trigger-hint">${hasEventOverride ? t('已单独保存', 'Custom') : t('默认配置', 'Default')}</span>`}
               </div>
               <button class="sm" type="button" id="btn-toggle-events">${eventBoxOpen ? t('收起 ▴', 'Hide ▴') : t('展开配置 ▾', 'Configure ▾')}</button>
@@ -1094,39 +1099,56 @@
                     <div class="event-group">
                       <div class="event-group-head"><span>${t('监听事件', 'Subscribed events')}</span></div>
                       <div class="event-chips">${renderEventChips('events', EVENT_OPTIONS, evDraft.events)}</div>
+                      ${evDraft.events.length === 0 ? `<div class="trigger-hint" style="color:var(--danger,#dc2626)">${t('至少勾选 1 类监听事件', 'Select at least 1 event')}</div>` : ''}
                     </div>
-                    <div class="event-group">
-                      <div class="event-group-head">
-                        <span>${t('CI 触发时机（check_run / workflow_run）', 'CI actions (check_run / workflow_run)')}</span>
-                        <label class="trigger-toggle" style="font-weight:400">
-                          <input type="checkbox" id="ev-ci-failures-only" ${evDraft.ciFailuresOnly ? 'checked' : ''} />
-                          <span>${t('CI 仅失败时触发', 'Failures only')}</span>
-                        </label>
-                      </div>
-                      <div class="event-chips">${renderEventChips('ciActions', CI_ACTION_OPTIONS, evDraft.ciActions)}</div>
-                    </div>
-                    <div class="event-group">
-                      <div class="event-group-head"><span>${t('Issue 触发时机', 'Issue actions')}</span></div>
-                      <div class="event-chips">${renderEventChips('issueActions', ISSUE_ACTION_OPTIONS, evDraft.issueActions)}</div>
-                    </div>
-                    <div class="event-group">
-                      <div class="event-group-head"><span>${t('PR 触发时机', 'PR actions')}</span></div>
-                      <div class="event-chips">${renderEventChips('prActions', PR_ACTION_OPTIONS, evDraft.prActions)}</div>
-                    </div>
-                    <div class="event-group">
-                      <div class="event-group-head">
-                        <span>${t('同单据防抖时长（秒）', 'Duplicate debounce (seconds)')}</span>
-                        <div style="display:flex;align-items:center;gap:8px">
-                          <input class="dedup-input" type="number" id="ev-dedup-sec" min="0" max="300" step="5" value="${esc(evDraft.eventDedupSeconds)}" />
-                          <span class="trigger-hint">${t('0 关闭；人工评论不受影响', '0 off; comments never blocked')}</span>
-                        </div>
-                      </div>
-                    </div>
+                    ${
+                      hasCiEvent
+                        ? `<div class="event-group">
+                            <div class="event-group-head">
+                              <span>${t('CI 触发时机（check_run / workflow_run）', 'CI actions (check_run / workflow_run)')}</span>
+                              <label class="trigger-toggle" style="font-weight:400">
+                                <input type="checkbox" id="ev-ci-failures-only" ${evDraft.ciFailuresOnly ? 'checked' : ''} />
+                                <span>${t('CI 仅失败时触发', 'Failures only')}</span>
+                              </label>
+                            </div>
+                            <div class="event-chips">${renderEventChips('ciActions', CI_ACTION_OPTIONS, evDraft.ciActions)}</div>
+                          </div>`
+                        : ''
+                    }
+                    ${
+                      hasIssueEvent
+                        ? `<div class="event-group">
+                            <div class="event-group-head"><span>${t('Issue 触发时机', 'Issue actions')}</span></div>
+                            <div class="event-chips">${renderEventChips('issueActions', ISSUE_ACTION_OPTIONS, evDraft.issueActions)}</div>
+                          </div>`
+                        : ''
+                    }
+                    ${
+                      hasPrEvent
+                        ? `<div class="event-group">
+                            <div class="event-group-head"><span>${t('PR 触发时机', 'PR actions')}</span></div>
+                            <div class="event-chips">${renderEventChips('prActions', PR_ACTION_OPTIONS, evDraft.prActions)}</div>
+                          </div>`
+                        : ''
+                    }
+                    ${
+                      hasDedupEvent
+                        ? `<div class="event-group">
+                            <div class="event-group-head">
+                              <span>${t('同单据防抖时长（秒）', 'Duplicate debounce (seconds)')}</span>
+                              <div style="display:flex;align-items:center;gap:8px">
+                                <input class="dedup-input" type="number" id="ev-dedup-sec" min="0" max="300" step="5" value="${esc(evDraft.eventDedupSeconds)}" />
+                                <span class="trigger-hint">${t('0 关闭；人工评论不受影响', '0 off; comments never blocked')}</span>
+                              </div>
+                            </div>
+                          </div>`
+                        : ''
+                    }
                     <div class="event-foot">
-                      <span class="trigger-hint">${t('修改后实时同步到此 Bot 的中转订阅', 'Syncs live to this Bot only')}</span>
+                      <span class="trigger-hint">${t('子项随监听事件自动显隐；全取消子项会自动取消对应父项', 'Sub-options follow selected events automatically')}</span>
                       <div class="actions">
                         ${hasEventOverride ? `<button class="sm" type="button" id="btn-reset-events">${t('恢复默认', 'Reset')}</button>` : ''}
-                        <button class="primary sm" type="button" id="btn-save-events" ${!eventSettingsDirty ? 'disabled' : ''}>${t('保存事件设置', 'Save events')}</button>
+                        <button class="primary sm" type="button" id="btn-save-events" ${!eventSettingsDirty || evDraft.events.length === 0 ? 'disabled' : ''}>${t('保存事件设置', 'Save events')}</button>
                       </div>
                     </div>
                   </div>`
@@ -1503,9 +1525,38 @@
             if (el.checked) set.add(val)
             else set.delete(val)
             cur[field] = [...set]
+
+            // Two-way cascade between parent `events` and child action / debounce sections.
+            if (field === 'events') {
+              const hasCi = cur.events.includes('check_run') || cur.events.includes('workflow_run')
+              if (!hasCi) {
+                cur.ciActions = []
+                cur.ciFailuresOnly = false
+              } else if (cur.ciActions.length === 0) {
+                cur.ciActions = [...DEFAULT_EVENT_SETTINGS.ciActions]
+              }
+              if (!cur.events.includes('issues')) {
+                cur.issueActions = []
+              } else if (cur.issueActions.length === 0) {
+                cur.issueActions = [...DEFAULT_EVENT_SETTINGS.issueActions]
+              }
+              if (!cur.events.includes('pull_request')) {
+                cur.prActions = []
+              } else if (cur.prActions.length === 0) {
+                cur.prActions = [...DEFAULT_EVENT_SETTINGS.prActions]
+              }
+            } else if (field === 'ciActions' && cur.ciActions.length === 0) {
+              cur.events = cur.events.filter((e) => e !== 'check_run' && e !== 'workflow_run')
+              cur.ciFailuresOnly = false
+            } else if (field === 'issueActions' && cur.issueActions.length === 0) {
+              cur.events = cur.events.filter((e) => e !== 'issues')
+            } else if (field === 'prActions' && cur.prActions.length === 0) {
+              cur.events = cur.events.filter((e) => e !== 'pull_request')
+            }
+
             eventSettingsDirty = true
             eventSettingsBanner = ''
-            if (btnSaveEvents) btnSaveEvents.disabled = false
+            render()
           }
         })
         const evCiFail = document.getElementById('ev-ci-failures-only')
