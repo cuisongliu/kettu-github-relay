@@ -175,6 +175,8 @@ const runtime = {
   reconnectTimer: /** @type {ReturnType<typeof setTimeout> | null} */ (null),
   pollTimer: /** @type {ReturnType<typeof setTimeout> | null} */ (null),
   oauthPending: false,
+  oauthAuthorizeUrl: /** @type {string | null} */ (null),
+  oauthOpenBlocked: false,
   oauthError: /** @type {string | null} */ (null),
   /** @type {Record<string, string[] | null>} Per-connection console repo override: `null` = all authorized, `[]` = paused (0 repos). */
   botRepos: /** @type {Record<string, string[] | null>} */ ({}),
@@ -1384,6 +1386,8 @@ function stopOAuthPoll() {
     runtime.pollTimer = null
   }
   runtime.oauthPending = false
+  runtime.oauthAuthorizeUrl = null
+  runtime.oauthOpenBlocked = false
 }
 
 async function closeSocket() {
@@ -1893,6 +1897,8 @@ async function buildConsoleSnapshot() {
       relayUrl: RELAY_URL,
       oauthConfigured,
       oauthPending: runtime.oauthPending,
+      oauthAuthorizeUrl: runtime.oauthPending ? runtime.oauthAuthorizeUrl : null,
+      oauthOpenBlocked: runtime.oauthPending && runtime.oauthOpenBlocked,
       appConfigured,
       appSlug: runtime.appSlug,
       userLogin: null,
@@ -2126,7 +2132,14 @@ async function beginOAuthLogin(locale, frame) {
     return
   }
   runtime.oauthPending = true
-  await kettu.call('system.open', safeAuthorizeUrl)
+  runtime.oauthAuthorizeUrl = safeAuthorizeUrl
+  runtime.oauthOpenBlocked = false
+  try {
+    await kettu.call('system.open', safeAuthorizeUrl)
+  } catch (err) {
+    runtime.oauthOpenBlocked = true
+    console.info(`system.open unavailable (${errorMessage(err)}); showing authorizeUrl for manual open/copy`)
+  }
   scheduleOAuthPoll(String(data.state), String(data.sessionCode), locale, frame, 0)
 }
 
@@ -2689,7 +2702,14 @@ kettu.on('ui.message', async ({ view, frame, locale, message }) => {
       console.warn('Blocked untrusted external URL in openUrl')
       return
     }
-    await kettu.call('system.open', safeUrl)
+    try {
+      await kettu.call('system.open', safeUrl)
+    } catch (err) {
+      console.info(`system.open unavailable for openUrl (${errorMessage(err)}); sending fallback link`)
+      await kettu
+        .call('ui.postMessage', { type: 'openUrlFallback', locale, url: safeUrl }, { view: 'status', frame })
+        .catch(() => {})
+    }
     return
   }
 
@@ -2881,6 +2901,13 @@ kettu.on('view.data', async (request) => {
 kettu.on('view.action', async ({ action, locale }) => {
   if (action === 'login') {
     await beginOAuthLogin(locale, undefined)
+    if (runtime.oauthOpenBlocked && runtime.oauthAuthorizeUrl) {
+      return {
+        notice: isZhLocale(locale)
+          ? `当前在远端设备操作，请在浏览器打开：${runtime.oauthAuthorizeUrl}`
+          : `Open this URL in your browser: ${runtime.oauthAuthorizeUrl}`,
+      }
+    }
     return { notice: isZhLocale(locale) ? '已在浏览器打开 GitHub 登录页' : 'Opened GitHub sign-in in browser' }
   }
   if (action === 'logout') {

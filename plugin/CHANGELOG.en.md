@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Fixed remote-device OAuth sign-in & link open error**: caught `system.open` failures when clicking from another device (`The user is on another device, and this would open on the computer`). The console now surfaces validated **Open** / **Copy** link controls while polling continues, clearing the temporary URL immediately on sign-in, cancel, or expiry. **Manage** (`openUrl`) falls back to an inline copyable banner as well.
+
 ## 0.8.13 - 2027-01-02
 
 - **Moved all settings per Bot (plugin Settings is now empty, zero new permissions)**:
