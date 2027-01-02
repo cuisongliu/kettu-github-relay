@@ -1,29 +1,17 @@
 # Changelog
 
-## Unreleased
+## 0.8.13 - 2027-01-02
 
-- **Per-rule `other` username allowlist (`allowedUsers`)**: checking `other` reveals an optional inline GitHub login allowlist (e.g. `alice, bob`, strips `@`, case-insensitive, empty = any `other` user) enforced on both trigger rules and write-action directives.
-- **Removed obsolete `settings.get` calls**: dropped the 6 unused `settings.get` reads and `settings.changed` listener from `main.js` (all settings now live in per-Bot `storage`), eliminating noisy `Host call "settings.get" failed` error logs on reload.
-
-- **Prow-style label prefix (`labelPrefix`, zero server changes)**: `label` and `unlabel` rules now support an optional `labelPrefix` (normalizes trailing `/` and skips double-prefixing, e.g. `/kind bug` → `kind/bug`, `/kind kind/bug` → `kind/bug`). Added a **Prow prefixes** quick-insert preset (`kind/`, `priority/`, `area/` add/remove rules) that coexists cleanly with unprefixed `/label` rules.
-
-- **Fixed "Commands only" checkbox failing to save**: `btnSaveTrig` reset `reqTriggerDraft = null` before reading it, forcing `requireTrigger: false` on every save. Now captures `nextReqTrigger` first, with a regression test.
-- **Moved all 6 event & debounce settings per Bot (plugin Settings is now empty)**: removed `events`, `ciActions`, `ciFailuresOnly`, `issueActions`, `prActions`, and `eventDedupSeconds` from `plugin.json` and added a collapsible **Events & debounce** panel inside each Bot card, persisted in `storage` (`bot_event_settings`, restored across reloads) and synced live per Bot via `hello.bots[i].events`.
-- **Unified write commands as quick-insert templates (removed standalone card & built-in interception)**: removed the separate bottom slash-commands card; added one-click preset buttons (**Full GitHub set** / **Compact EN** / **Chinese only**) directly inside each Bot's command list. Every rule supports action binding (`Trigger` / `Assign` / `Unassign` / `Label` / `Unlabel`), per-rule repo scope, and independent allowed roles (`owner` / `maintainer` / `other`). No hidden built-in interception when unconfigured.
-- **Removed top global "Default: commands only" checkbox**: keeps the top bar focused on accept/done reactions.
-
-- **Sidebar console UI for slash commands with one-click presets & per-command roles**:
-  - Moved the 5 raw Settings fields (`issueOpsAllowedRoles` / `*Commands`) into the sidebar **GitHub** console card (**Slash commands & role permissions**), persisted in `storage` (`issue_ops_config`, auto-migrating legacy flat configs).
-  - Added 3 one-click presets (**Full GitHub preset** / **Compact EN** / **Chinese only**), rich defaults (`/assign`, `/cc`, `/owner`, `/unassign`, `/uncc`, `/label`, `/tag`, `/kind`, `/priority`, `/area`, `/unlabel`, `/remove-label`, plus Chinese aliases), and `/assign me` shorthand.
-  - Each command now configures its own allowed roles (`owner` / `maintainer` / `other`) independently.
-- **Assign / unassign / label / unlabel & multi-directive comments (zero new permissions)**:
-  - Added `addAppAssignees` / `removeAppAssignees` / `addAppLabels` / `removeAppLabels` (idempotent on label `404`) and repo-scoped `issue_ops` WebSocket handling on the relay; `protocol.mjs` now includes `assignee` on `assigned`/`unassigned` and `removedLabel` on `unlabeled`.
-  - Plugin parses configurable assign/unassign/label/unlabel slash commands (defaults to `/assign`, `/unassign`, `/label`, `/unlabel`; supports multiple comma-separated aliases including Unicode commands via `assignCommands` / `unassignCommands` / `labelCommands` / `unlabelCommands`, quoted spaced labels, and comma/space lists) across single or multiple lines while ignoring code blocks and URLs. Allowed roles come from **`issueOpsAllowedRoles`** (default `["owner", "maintainer"]`, live effect), posts a concise receipt comment, and skips waking Bots on ops-only comments.
-  - One comment can now trigger multiple Bots and merge prompts from multiple matched rules on the same Bot.
-- **Eliminate duplicate Bot replies on issue/PR bursts (3-layer dedup, zero new permissions)**:
-  - Added `issueActions` (default `opened` / `reopened` / `labeled`, dropping `status_changed` noise) and `prActions` (default `opened` / `reopened` / `ready_for_review` / `synchronize` / `closed`) multiselect settings, logging skipped events cleanly at `info` level.
-  - Added configurable **`eventDedupSeconds`** (default `30s`, range `0–300`, live effect) backed by persisted `event_dedup_state` (capped at 200 entries across reloads); burst metadata events on the same issue/PR fire only once while new human comments (`issue_comment`) are never suppressed.
-  - Relay `protocol.mjs` now includes `addedLabel` on `labeled` events so label filters trigger only when a matching label is newly added.
+- **Moved all settings per Bot (plugin Settings is now empty, zero new permissions)**:
+  - Removed all 6 global fields from `plugin.json` and added a collapsible **Events & debounce** panel inside each Bot card (7 event types, `ciActions`, `ciFailuresOnly`, `issueActions`, `prActions`, `eventDedupSeconds`), persisted in `storage` (`bot_event_settings`, restored across reloads) and synced live per Bot via `hello.bots[i].events`.
+  - Removed the top global "Default: commands only" checkbox so the top bar focuses on accept/done reactions.
+  - Dropped 6 obsolete `settings.get` reads and the unused `settings.changed` listener from `main.js`, eliminating `Host call "settings.get" failed` logs on reload.
+- **Slash write directives & quick-insert presets**:
+  - Added relay `addAppAssignees` / `removeAppAssignees` / `addAppLabels` / `removeAppLabels` (idempotent on label `404`) and `issue_ops` WS handling; supports multi-directive comments, `/assign me`, prompt merging across multiple rules on the same Bot, and skips waking Bots on ops-only comments.
+  - Added one-click preset buttons (**Full GitHub set** / **Compact EN** / **Chinese only** / **Prow prefixes**) directly inside each Bot's command list (no hidden built-in interception). Each rule configures action binding, repo scope, allowed roles (`owner` / `maintainer` / `other`), and an optional **`other` username allowlist (`allowedUsers`)**.
+- **Prow-style label prefix (`labelPrefix`)**: `label`/`unlabel` rules support an optional prefix (normalizes trailing `/` and prevents double-prefixing, e.g. `/kind bug` → `kind/bug`). The **Prow prefixes** preset includes `kind/`, `priority/`, and `area/` and coexists cleanly with unprefixed `/label`.
+- **3-layer duplicate reply prevention**: per-Bot `issueActions` / `prActions` filters, persisted debounce window **`eventDedupSeconds` (default `30s`, `0` off; new human comments never blocked)**, and `addedLabel` precision on `labeled` events.
+- **Fixed "Commands only" checkbox failing to save**: captured `nextReqTrigger` before clearing `reqTriggerDraft` in `btnSaveTrig`.
 
 ## 0.8.12 - 2027-01-01
 
