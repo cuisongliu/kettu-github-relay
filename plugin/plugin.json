@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
   "name": "github-relay-bot",
   "displayName": "GitHub Live Bot",
-  "version": "0.8.13",
+  "version": "0.8.14",
   "description": "GitHub webhooks via Sealos relay, OAuth, per-Bot repos.",
   "author": {
     "name": "cuisongliu"
